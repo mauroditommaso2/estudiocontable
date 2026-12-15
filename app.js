@@ -295,7 +295,8 @@ function renderizarPadron() {
                 <div>
                     <h3>${cli.nombre}</h3>
                     <div class="card-meta">CUIT: <span class="copy-chip" onclick="copiarTexto('${cli.cuit}')">${cli.cuit}</span> • ${cli.iva}</div>
-                    ${cli.contacto ? `<div class="card-meta">📞 ${cli.contacto}</div>` : ''}
+                    ${cli.telefono ? `<div class="card-meta">📞 <span class="copy-chip" onclick="copiarTexto('${cli.telefono}')">${cli.telefono}</span></div>` : ''}
+                    ${cli.email ? `<div class="card-meta">✉️ <span class="copy-chip" onclick="copiarTexto('${cli.email}')">${cli.email}</span></div>` : ''}
                 </div>
                 <div style="display:flex; gap:6px;">
                     <button class="btn btn-sm btn-outline" onclick="editarCliente('${cli.id}')">✏️ Editar</button>
@@ -429,7 +430,8 @@ function editarCliente(id) {
     document.getElementById('cliFantasia').value = cli.fantasia || '';
     document.getElementById('cliCuit').value = cli.cuit;
     document.getElementById('cliIva').value = cli.iva;
-    document.getElementById('cliContacto').value = cli.contacto || '';
+    document.getElementById('cliTelefono').value = cli.telefono || '';
+    document.getElementById('cliEmail').value = cli.email || '';
     document.getElementById('cliHonorario').value = cli.honorario || 0;
     document.getElementById('cliNotas').value = cli.notas || '';
 
@@ -478,7 +480,8 @@ function guardarCliente(e) {
         fantasia: document.getElementById('cliFantasia').value.trim(),
         cuit: document.getElementById('cliCuit').value.trim(),
         iva: document.getElementById('cliIva').value,
-        contacto: document.getElementById('cliContacto').value.trim(),
+        telefono: document.getElementById('cliTelefono').value.trim(),
+        email: document.getElementById('cliEmail').value.trim(),
         honorario: Number(document.getElementById('cliHonorario').value) || 0,
         modulos,
         claves,
