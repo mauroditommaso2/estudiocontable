@@ -1,0 +1,600 @@
+// ==========================================
+// ESTADO GLOBAL Y CONFIGURACIÓN
+// ==========================================
+const STORAGE_KEY = 'estudio_contable_v1';
+
+const PLANTILLAS_TAREAS = {
+    monotributo: ['Control Facturación / Tope Mono', 'Verificar Débito / Enviar VEP Mono'],
+    iva: ['Cargar Compras/Ventas y Liquidar IVA', 'Presentar DDJJ IVA y Enviar VEP'],
+    iibb_local: ['Liquidar y Presentar DDJJ IIBB Local', 'Enviar VEP / Volante IIBB'],
+    cm: ['Liquidar Coeficientes / SIFERE CM', 'Presentar DDJJ CM y Enviar VEP'],
+    tasa_muni: ['Controlar / Enviar Tasa Municipal - APR'],
+    domestica: ['Liquidar Recibo Empleada Doméstica', 'Generar y Enviar VEP Doméstica'],
+    sueldos: ['Liquidar Recibos de Sueldo', 'Presentar F.931 y Enviar VEP']
+};
+
+let db = {
+    clientes: [],
+    periodos: {} // Estructura: { "2026-12": { clientes: { [id]: { tareas: [], cobro: {} } } } }
+};
+
+// ==========================================
+// INICIALIZACIÓN
+// ==========================================
+document.addEventListener('DOMContentLoaded', () => {
+    cargarDatos();
+    
+    const hoy = new Date();
+    const mesActual = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}`;
+    const inputPeriodo = document.getElementById('periodoActivo');
+    inputPeriodo.value = mesActual;
+    
+    inputPeriodo.addEventListener('change', () => {
+        asegurarPeriodo(inputPeriodo.value);
+        renderizarTodo();
+    });
+
+    if (db.clientes.length === 0) {
+        cargarEjemplosIniciales();
+    }
+
+    asegurarPeriodo(inputPeriodo.value);
+    renderizarTodo();
+});
+
+function cargarDatos() {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+        try {
+            db = JSON.parse(raw);
+        } catch (e) {
+            console.error('Error leyendo storage:', e);
+        }
+    }
+}
+
+function guardarDatos() {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+}
+
+function cargarEjemplosIniciales() {
+    db.clientes = [
+        {
+            id: 'cli_1',
+            nombre: 'DI TOMMASO MAURO (Ejemplo)',
+            fantasia: 'Servicios',
+            cuit: '20-35610043-4',
+            iva: 'Monotributo',
+            contacto: '',
+            honorario: 45000,
+            modulos: ['monotributo', 'iibb_local'],
+            claves: [
+                { ente: 'ARCA', usuario: '20356100434', clave: 'EjemploClave1' },
+                { ente: 'ARBA', usuario: '20356100434', clave: 'EjemploClave2' }
+            ],
+            notas: 'Cliente de ejemplo. Podés editarlo o eliminarlo desde Padrón.'
+        },
+        {
+            id: 'cli_2',
+            nombre: 'TRAVERSO BRENDA LARA (Ejemplo)',
+            fantasia: 'SPA / Salud',
+            cuit: '27-36630953-0',
+            iva: 'Responsable Inscripto',
+            contacto: 'brenda@ejemplo.com',
+            honorario: 120000,
+            modulos: ['iva', 'iibb_local', 'domestica'],
+            claves: [
+                { ente: 'ARCA', usuario: '27366309530', clave: 'EjemploClave3' },
+                { ente: 'ARBA', usuario: '27366309530', clave: 'EjemploClave4' }
+            ],
+            notas: 'Tiene empleada doméstica a cargo.'
+        }
+    ];
+    guardarDatos();
+}
+
+// ==========================================
+// LÓGICA DE PERÍODOS Y TAREAS AUTOMÁTICAS
+// ==========================================
+function getPeriodoActivo() {
+    return document.getElementById('periodoActivo').value;
+}
+
+function asegurarPeriodo(periodo) {
+    if (!db.periodos[periodo]) {
+        db.periodos[periodo] = { clientes: {} };
+    }
+    const pData = db.periodos[periodo].clientes;
+
+    db.clientes.forEach(cli => {
+        if (!pData[cli.id]) {
+            pData[cli.id] = {
+                tareas: generarTareasBase(cli.modulos),
+                cobro: {
+                    pactado: Number(cli.honorario) || 0,
+                    pagado: 0,
+                    medio: 'Pendiente'
+                }
+            };
+        }
+    });
+    guardarDatos();
+}
+
+function generarTareasBase(modulos = []) {
+    const lista = [];
+    modulos.forEach(mod => {
+        if (PLANTILLAS_TAREAS[mod]) {
+            PLANTILLAS_TAREAS[mod].forEach(titulo => {
+                lista.push({
+                    id: 't_' + Math.random().toString(36).substr(2, 9),
+                    titulo,
+                    estado: 'pendiente', // pendiente | proceso | hecho
+                    automatica: true
+                });
+            });
+        }
+    });
+    return lista;
+}
+
+// ==========================================
+// NAVEGACIÓN Y RENDER GENERAL
+// ==========================================
+function cambiarVista(vistaId, btn) {
+    document.querySelectorAll('.vista').forEach(v => v.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.getElementById('vista-' + vistaId).classList.add('active');
+    btn.classList.add('active');
+    renderizarTodo();
+}
+
+function renderizarTodo() {
+    const periodo = getPeriodoActivo();
+    asegurarPeriodo(periodo);
+    actualizarKPIs(periodo);
+    renderizarTablero(periodo);
+    renderizarPadron();
+    renderizarHonorarios(periodo);
+}
+
+function formatearMoneda(num) {
+    return '$ ' + (Number(num) || 0).toLocaleString('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+}
+
+function mostrarToast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    setTimeout(() => t.classList.remove('show'), 2500);
+}
+
+function copiarTexto(texto) {
+    navigator.clipboard.writeText(texto);
+    mostrarToast('📋 Copiado: ' + texto);
+}
+// ==========================================
+// KPIs Y TABLERO MENSUAL
+// ==========================================
+function actualizarKPIs(periodo) {
+    const pClientes = db.periodos[periodo]?.clientes || {};
+    let tareasPend = 0;
+    let totalCobrado = 0;
+    let totalPendiente = 0;
+
+    db.clientes.forEach(cli => {
+        const reg = pClientes[cli.id];
+        if (!reg) return;
+        reg.tareas.forEach(t => {
+            if (t.estado !== 'hecho') tareasPend++;
+        });
+        const pactado = Number(reg.cobro.pactado) || 0;
+        const pagado = Number(reg.cobro.pagado) || 0;
+        totalCobrado += pagado;
+        if (pactado > pagado) {
+            totalPendiente += (pactado - pagado);
+        }
+    });
+
+    document.getElementById('kpi-clientes').textContent = db.clientes.length;
+    document.getElementById('kpi-tareas-pend').textContent = tareasPend;
+    document.getElementById('kpi-cobrado').textContent = formatearMoneda(totalCobrado);
+    document.getElementById('kpi-pendiente').textContent = formatearMoneda(totalPendiente);
+}
+
+function renderizarTablero(periodo) {
+    const contenedor = document.getElementById('lista-tablero');
+    const filtroTexto = document.getElementById('buscarTablero').value.toLowerCase();
+    const filtroEstado = document.getElementById('filtroEstadoTarea').value;
+    const pClientes = db.periodos[periodo]?.clientes || {};
+
+    contenedor.innerHTML = '';
+
+    db.clientes.forEach(cli => {
+        const reg = pClientes[cli.id];
+        if (!reg) return;
+
+        const coincideTexto = cli.nombre.toLowerCase().includes(filtroTexto) ||
+                              cli.cuit.toLowerCase().includes(filtroTexto) ||
+                              (cli.fantasia || '').toLowerCase().includes(filtroTexto);
+        if (!coincideTexto) return;
+
+        const pendientes = reg.tareas.filter(t => t.estado !== 'hecho').length;
+        if (filtroEstado === 'pendientes' && pendientes === 0) return;
+        if (filtroEstado === 'completos' && pendientes > 0) return;
+
+        const badgeClass = cli.iva === 'Monotributo' ? 'badge-mono' : (cli.iva === 'Responsable Inscripto' ? 'badge-ri' : 'badge-otro');
+        const saldo = (Number(reg.cobro.pactado) || 0) - (Number(reg.cobro.pagado) || 0);
+
+        const tareasHTML = reg.tareas.map(t => {
+            const stClass = t.estado === 'hecho' ? 'st-hecho' : (t.estado === 'proceso' ? 'st-proceso' : 'st-pendiente');
+            const stLabel = t.estado === 'hecho' ? '✔ Hecho' : (t.estado === 'proceso' ? '⏳ En proceso' : 'Pendiente');
+            return `
+                <li class="task-item ${t.estado === 'hecho' ? 'done' : ''}">
+                    <span class="task-left" onclick="rotarEstadoTarea('${cli.id}', '${t.id}')">${t.titulo}</span>
+                    <div style="display:flex; align-items:center; gap:4px;">
+                        <button class="task-status-btn ${stClass}" onclick="rotarEstadoTarea('${cli.id}', '${t.id}')">${stLabel}</button>
+                        <button class="btn-danger-ghost" title="Quitar tarea" onclick="eliminarTarea('${cli.id}', '${t.id}')">&times;</button>
+                    </div>
+                </li>
+            `;
+        }).join('');
+
+        const card = document.createElement('div');
+        card.className = 'client-task-card';
+        card.innerHTML = `
+            <div>
+                <div class="card-top">
+                    <div>
+                        <h3>${cli.nombre}</h3>
+                        <div class="card-meta">CUIT: ${cli.cuit} ${cli.fantasia ? '• ' + cli.fantasia : ''}</div>
+                    </div>
+                    <span class="badge ${badgeClass}">${cli.iva}</span>
+                </div>
+                <ul class="task-list">${tareasHTML || '<li class="card-meta">Sin tareas asignadas este mes.</li>'}</ul>
+                <div class="add-custom-task">
+                    <input type="text" id="nuevaTarea_${cli.id}" placeholder="+ Tarea puntual del mes..." onkeydown="if(event.key==='Enter') agregarTareaPuntual('${cli.id}')">
+                    <button class="btn btn-sm btn-outline" onclick="agregarTareaPuntual('${cli.id}')">Agregar</button>
+                </div>
+            </div>
+            <div class="card-footer">
+                <span>
+                    Honorario: <strong>${saldo <= 0 ? '✅ Al día' : '⚠️ Debe ' + formatearMoneda(saldo)}</strong>
+                </span>
+                <button class="btn btn-sm btn-outline" onclick="abrirModalCobro('${cli.id}')">💰 Cobrar</button>
+            </div>
+        `;
+        contenedor.appendChild(card);
+    });
+}
+
+function rotarEstadoTarea(clienteId, tareaId) {
+    const periodo = getPeriodoActivo();
+    const tareas = db.periodos[periodo].clientes[clienteId].tareas;
+    const tarea = tareas.find(t => t.id === tareaId);
+    if (!tarea) return;
+
+    const orden = ['pendiente', 'proceso', 'hecho'];
+    tarea.estado = orden[(orden.indexOf(tarea.estado) + 1) % orden.length];
+    guardarDatos();
+    renderizarTodo();
+}
+
+function agregarTareaPuntual(clienteId) {
+    const input = document.getElementById('nuevaTarea_' + clienteId);
+    const titulo = input.value.trim();
+    if (!titulo) return;
+
+    const periodo = getPeriodoActivo();
+    db.periodos[periodo].clientes[clienteId].tareas.push({
+        id: 't_' + Math.random().toString(36).substr(2, 9),
+        titulo,
+        estado: 'pendiente',
+        automatica: false
+    });
+    input.value = '';
+    guardarDatos();
+    renderizarTodo();
+}
+
+function eliminarTarea(clienteId, tareaId) {
+    const periodo = getPeriodoActivo();
+    const reg = db.periodos[periodo].clientes[clienteId];
+    reg.tareas = reg.tareas.filter(t => t.id !== tareaId);
+    guardarDatos();
+    renderizarTodo();
+}
+
+// ==========================================
+// PADRÓN Y BÓVEDA DE CLAVES
+// ==========================================
+function renderizarPadron() {
+    const contenedor = document.getElementById('lista-padron');
+    const filtro = document.getElementById('buscarPadron').value.toLowerCase();
+    contenedor.innerHTML = '';
+
+    db.clientes.forEach(cli => {
+        if (!cli.nombre.toLowerCase().includes(filtro) && !cli.cuit.toLowerCase().includes(filtro)) return;
+
+        const clavesHTML = (cli.claves || []).map(c => `
+            <div class="clave-row">
+                <strong>${c.ente || 'Portal'}</strong>
+                <div>
+                    <span class="copy-chip" onclick="copiarTexto('${c.usuario}')" title="Copiar usuario">${c.usuario || '-'}</span>
+                    <span class="copy-chip" onclick="copiarTexto('${c.clave}')" title="Copiar clave">🔑 ${c.clave || '-'}</span>
+                </div>
+            </div>
+        `).join('');
+
+        const card = document.createElement('div');
+        card.className = 'padron-card';
+        card.innerHTML = `
+            <div class="card-top">
+                <div>
+                    <h3>${cli.nombre}</h3>
+                    <div class="card-meta">CUIT: <span class="copy-chip" onclick="copiarTexto('${cli.cuit}')">${cli.cuit}</span> • ${cli.iva}</div>
+                    ${cli.contacto ? `<div class="card-meta">📞 ${cli.contacto}</div>` : ''}
+                </div>
+                <div style="display:flex; gap:6px;">
+                    <button class="btn btn-sm btn-outline" onclick="editarCliente('${cli.id}')">✏️ Editar</button>
+                    <button class="btn btn-sm btn-danger-ghost" onclick="eliminarCliente('${cli.id}')">🗑️</button>
+                </div>
+            </div>
+            <div class="card-meta">Honorario base: <strong>${formatearMoneda(cli.honorario)}</strong></div>
+            ${cli.notas ? `<div class="card-meta" style="margin-top:6px; font-style:italic;">📝 ${cli.notas}</div>` : ''}
+            <div class="claves-box">
+                <div style="font-size:11px; font-weight:700; color:#64748b; margin-bottom:4px;">BÓVEDA DE ACCESOS (Clic para copiar)</div>
+                ${clavesHTML || '<div class="card-meta">Sin claves cargadas.</div>'}
+            </div>
+        `;
+        contenedor.appendChild(card);
+    });
+}
+// ==========================================
+// HONORARIOS Y COBROS
+// ==========================================
+function renderizarHonorarios(periodo) {
+    const tbody = document.getElementById('tabla-honorarios');
+    const filtroTexto = document.getElementById('buscarHonorarios').value.toLowerCase();
+    const filtroPago = document.getElementById('filtroPago').value;
+    const pClientes = db.periodos[periodo]?.clientes || {};
+
+    tbody.innerHTML = '';
+
+    db.clientes.forEach(cli => {
+        const reg = pClientes[cli.id];
+        if (!reg) return;
+
+        if (!cli.nombre.toLowerCase().includes(filtroTexto) && !cli.cuit.toLowerCase().includes(filtroTexto)) return;
+
+        const pactado = Number(reg.cobro.pactado) || 0;
+        const pagado = Number(reg.cobro.pagado) || 0;
+        const saldo = pactado - pagado;
+
+        if (filtroPago === 'deuda' && saldo <= 0) return;
+        if (filtroPago === 'pagado' && saldo > 0) return;
+
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td>
+                <strong>${cli.nombre}</strong><br>
+                <small style="color:var(--muted)">${cli.cuit}</small>
+            </td>
+            <td>${cli.iva}</td>
+            <td>${formatearMoneda(pactado)}</td>
+            <td style="color:var(--success); font-weight:600;">${formatearMoneda(pagado)}</td>
+            <td style="color:${saldo > 0 ? 'var(--danger)' : 'var(--muted)'}; font-weight:700;">
+                ${saldo > 0 ? formatearMoneda(saldo) : '✅ Saldado'}
+            </td>
+            <td>${reg.cobro.medio || 'Pendiente'}</td>
+            <td>
+                <button class="btn btn-sm btn-primary" onclick="abrirModalCobro('${cli.id}')">Registrar / Editar</button>
+            </td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+
+function abrirModalCobro(clienteId) {
+    const periodo = getPeriodoActivo();
+    const cli = db.clientes.find(c => c.id === clienteId);
+    const cobro = db.periodos[periodo].clientes[clienteId].cobro;
+
+    document.getElementById('modalCobroTitulo').textContent = `Cobro: ${cli.nombre}`;
+    document.getElementById('cobroClienteId').value = clienteId;
+    document.getElementById('cobroPactado').value = cobro.pactado;
+    document.getElementById('cobroPagado').value = cobro.pagado;
+    document.getElementById('cobroMedio').value = cobro.medio || 'Pendiente';
+
+    document.getElementById('modalCobro').classList.add('open');
+}
+
+function guardarCobro(e) {
+    e.preventDefault();
+    const periodo = getPeriodoActivo();
+    const clienteId = document.getElementById('cobroClienteId').value;
+
+    db.periodos[periodo].clientes[clienteId].cobro = {
+        pactado: Number(document.getElementById('cobroPactado').value) || 0,
+        pagado: Number(document.getElementById('cobroPagado').value) || 0,
+        medio: document.getElementById('cobroMedio').value
+    };
+
+    guardarDatos();
+    cerrarModal('modalCobro');
+    renderizarTodo();
+    mostrarToast('💰 Cobro actualizado');
+}
+
+function actualizarHonorariosMasivo() {
+    const porc = prompt('Ingresá el porcentaje de aumento a aplicar sobre los honorarios del período activo y base (ej: 15):');
+    if (!porc || isNaN(porc)) return;
+
+    const factor = 1 + (Number(porc) / 100);
+    const periodo = getPeriodoActivo();
+
+    db.clientes.forEach(cli => {
+        cli.honorario = Math.round((Number(cli.honorario) * factor) / 100) * 100;
+        if (db.periodos[periodo]?.clientes[cli.id]) {
+            db.periodos[periodo].clientes[cli.id].cobro.pactado = cli.honorario;
+        }
+    });
+
+    guardarDatos();
+    renderizarTodo();
+    mostrarToast(`📈 Honorarios actualizados un ${porc}%`);
+}
+
+// ==========================================
+// ALTA, EDICIÓN Y BAJA DE CLIENTES
+// ==========================================
+function abrirModalCliente() {
+    document.getElementById('modalClienteTitulo').textContent = 'Nuevo Cliente';
+    document.getElementById('formCliente').reset();
+    document.getElementById('clienteId').value = '';
+    document.getElementById('contenedorClaves').innerHTML = '';
+    agregarFilaClave('ARCA');
+    document.getElementById('modalCliente').classList.add('open');
+}
+
+function editarCliente(id) {
+    const cli = db.clientes.find(c => c.id === id);
+    if (!cli) return;
+
+    document.getElementById('modalClienteTitulo').textContent = 'Editar Cliente';
+    document.getElementById('clienteId').value = cli.id;
+    document.getElementById('cliNombre').value = cli.nombre;
+    document.getElementById('cliFantasia').value = cli.fantasia || '';
+    document.getElementById('cliCuit').value = cli.cuit;
+    document.getElementById('cliIva').value = cli.iva;
+    document.getElementById('cliContacto').value = cli.contacto || '';
+    document.getElementById('cliHonorario').value = cli.honorario || 0;
+    document.getElementById('cliNotas').value = cli.notas || '';
+
+    document.querySelectorAll('#modulosCheckboxes input').forEach(chk => {
+        chk.checked = (cli.modulos || []).includes(chk.value);
+    });
+
+    const contClaves = document.getElementById('contenedorClaves');
+    contClaves.innerHTML = '';
+    (cli.claves || []).forEach(c => agregarFilaClave(c.ente, c.usuario, c.clave));
+
+    document.getElementById('modalCliente').classList.add('open');
+}
+
+function agregarFilaClave(ente = '', usuario = '', clave = '') {
+    const cont = document.getElementById('contenedorClaves');
+    const row = document.createElement('div');
+    row.className = 'clave-input-row';
+    row.innerHTML = `
+        <input type="text" class="cl-ente" placeholder="Organismo (ARCA, ARBA...)" value="${ente}">
+        <input type="text" class="cl-user" placeholder="Usuario / CUIT" value="${usuario}">
+        <input type="text" class="cl-pass" placeholder="Contraseña" value="${clave}">
+        <button type="button" class="btn btn-sm btn-danger-ghost" onclick="this.parentElement.remove()">🗑️</button>
+    `;
+    cont.appendChild(row);
+}
+
+function guardarCliente(e) {
+    e.preventDefault();
+    const id = document.getElementById('clienteId').value;
+    const modulos = Array.from(document.querySelectorAll('#modulosCheckboxes input:checked')).map(c => c.value);
+
+    const claves = [];
+    document.querySelectorAll('.clave-input-row').forEach(row => {
+        const ente = row.querySelector('.cl-ente').value.trim();
+        const usuario = row.querySelector('.cl-user').value.trim();
+        const clave = row.querySelector('.cl-pass').value.trim();
+        if (ente || usuario || clave) {
+            claves.push({ ente, usuario, clave });
+        }
+    });
+
+    const datosCliente = {
+        id: id || 'cli_' + Date.now(),
+        nombre: document.getElementById('cliNombre').value.trim(),
+        fantasia: document.getElementById('cliFantasia').value.trim(),
+        cuit: document.getElementById('cliCuit').value.trim(),
+        iva: document.getElementById('cliIva').value,
+        contacto: document.getElementById('cliContacto').value.trim(),
+        honorario: Number(document.getElementById('cliHonorario').value) || 0,
+        modulos,
+        claves,
+        notas: document.getElementById('cliNotas').value.trim()
+    };
+
+    if (id) {
+        const idx = db.clientes.findIndex(c => c.id === id);
+        if (idx !== -1) db.clientes[idx] = datosCliente;
+    } else {
+        db.clientes.push(datosCliente);
+    }
+
+    const periodo = getPeriodoActivo();
+    asegurarPeriodo(periodo);
+    // Si es nuevo o cambió honorario base, actualizamos pactado si estaba en 0
+    if (db.periodos[periodo]?.clientes[datosCliente.id]) {
+        const reg = db.periodos[periodo].clientes[datosCliente.id];
+        if (!id) reg.cobro.pactado = datosCliente.honorario;
+    }
+
+    guardarDatos();
+    cerrarModal('modalCliente');
+    renderizarTodo();
+    mostrarToast('✅ Cliente guardado correctamente');
+}
+
+function eliminarCliente(id) {
+    if (!confirm('¿Seguro que querés eliminar este cliente del padrón?')) return;
+    db.clientes = db.clientes.filter(c => c.id !== id);
+    Object.keys(db.periodos).forEach(per => {
+        delete db.periodos[per].clientes[id];
+    });
+    guardarDatos();
+    renderizarTodo();
+    mostrarToast('🗑️ Cliente eliminado');
+}
+
+function cerrarModal(modalId) {
+    document.getElementById(modalId).classList.remove('open');
+}
+
+// ==========================================
+// EXPORTAR E IMPORTAR RESPALDO JSON
+// ==========================================
+function exportarDatos() {
+    const dataStr = JSON.stringify(db, null, 2);
+    const blob = new Blob([dataStr], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const fecha = new Date().toISOString().slice(0, 10);
+    a.href = url;
+    a.download = `respaldo_estudio_${fecha}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    mostrarToast('⬇️ Respaldo descargado');
+}
+
+function importarDatos(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = function(e) {
+        try {
+            const parsed = JSON.parse(e.target.result);
+            if (parsed && Array.isArray(parsed.clientes) && parsed.periodos) {
+                db = parsed;
+                guardarDatos();
+                renderizarTodo();
+                mostrarToast('⬆️ Datos restaurados con éxito');
+            } else {
+                alert('El archivo JSON no tiene el formato válido del sistema.');
+            }
+        } catch (err) {
+            alert('Error al leer el archivo JSON.');
+        }
+        event.target.value = '';
+    };
+    reader.readAsText(file);
+}
