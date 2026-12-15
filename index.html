@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Estudio Contable | Gestión Integral</title>
+    <link rel="stylesheet" href="style.css">
+    <link href="https://googleapis.com" rel="stylesheet">
+</head>
+<body>
+    <header class="topbar">
+        <div class="brand">
+            <span class="logo-icon">📊</span>
+            <div>
+                <h1>Gestión Estudio Contable</h1>
+                <small>Control Operativo, Clientes y Honorarios</small>
+            </div>
+        </div>
+
+        <div class="period-selector">
+            <label for="periodoActivo">Período:</label>
+            <input type="month" id="periodoActivo">
+        </div>
+
+        <div class="backup-actions">
+            <button class="btn btn-outline" onclick="exportarDatos()" title="Descargar copia de seguridad">⬇️ Exportar JSON</button>
+            <label class="btn btn-outline" title="Restaurar copia de seguridad">
+                ⬆️ Importar JSON
+                <input type="file" id="importFile" accept=".json" onchange="importarDatos(event)" hidden>
+            </label>
+        </div>
+    </header>
+
+    <nav class="tabs">
+        <button class="tab-btn active" onclick="cambiarVista('tablero', this)">📋 Tablero Mensual</button>
+        <button class="tab-btn" onclick="cambiarVista('clientes', this)">👥 Padrón y Claves</button>
+        <button class="tab-btn" onclick="cambiarVista('honorarios', this)">💰 Cobro de Honorarios</button>
+    </nav>
+
+    <main class="container">
+        <!-- VISTA 1: TABLERO MENSUAL -->
+        <section id="vista-tablero" class="vista active">
+            <div class="kpi-grid">
+                <div class="kpi-card">
+                    <span class="kpi-label">Clientes Activos</span>
+                    <strong class="kpi-value" id="kpi-clientes">0</strong>
+                </div>
+                <div class="kpi-card warning">
+                    <span class="kpi-label">Tareas Pendientes (Mes)</span>
+                    <strong class="kpi-value" id="kpi-tareas-pend">0</strong>
+                </div>
+                <div class="kpi-card success">
+                    <span class="kpi-label">Honorarios Cobrados</span>
+                    <strong class="kpi-value" id="kpi-cobrado">$ 0</strong>
+                </div>
+                <div class="kpi-card danger">
+                    <span class="kpi-label">Saldo a Cobrar (Mes)</span>
+                    <strong class="kpi-value" id="kpi-pendiente">$ 0</strong>
+                </div>
+            </div>
+
+            <div class="toolbar">
+                <input type="text" id="buscarTablero" placeholder="🔍 Buscar por cliente, CUIT o etiqueta..." oninput="renderizarTodo()">
+                <select id="filtroEstadoTarea" onchange="renderizarTodo()">
+                    <option value="todos">Todos los estados de tareas</option>
+                    <option value="pendientes">Con tareas pendientes</option>
+                    <option value="completos">Al día (100% completado)</option>
+                </select>
+                <button class="btn btn-primary" onclick="abrirModalCliente()">+ Nuevo Cliente</button>
+            </div>
+
+            <div id="lista-tablero" class="cards-grid"></div>
+        </section>
+
+        <!-- VISTA 2: PADRÓN Y BÓVEDA DE CLAVES -->
+        <section id="vista-clientes" class="vista">
+            <div class="toolbar">
+                <input type="text" id="buscarPadron" placeholder="🔍 Buscar cliente en el padrón..." oninput="renderizarPadron()">
+                <button class="btn btn-primary" onclick="abrirModalCliente()">+ Nuevo Cliente</button>
+            </div>
+            <div id="lista-padron" class="padron-grid"></div>
+        </section>
+
+        <!-- VISTA 3: CONTROL DE HONORARIOS -->
+        <section id="vista-honorarios" class="vista">
+            <div class="toolbar">
+                <input type="text" id="buscarHonorarios" placeholder="🔍 Buscar cliente..." oninput="renderizarHonorarios()">
+                <select id="filtroPago" onchange="renderizarHonorarios()">
+                    <option value="todos">Todos los estados de pago</option>
+                    <option value="deuda">Con saldo pendiente</option>
+                    <option value="pagado">Pagados</option>
+                </select>
+                <button class="btn btn-secondary" onclick="actualizarHonorariosMasivo()">📈 Ajuste % Masivo</button>
+            </div>
+            <div class="table-wrapper">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>Cliente / CUIT</th>
+                            <th>Condición</th>
+                            <th>Honorario Pactado</th>
+                            <th>Cobrado (Mes)</th>
+                            <th>Saldo</th>
+                            <th>Facturación / Medio</th>
+                            <th>Acciones</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tabla-honorarios"></tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+
+    <!-- MODAL ALTA / EDICIÓN DE CLIENTE -->
+    <div id="modalCliente" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 id="modalClienteTitulo">Nuevo Cliente</h2>
+                <button class="close-btn" onclick="cerrarModal('modalCliente')">&times;</button>
+            </div>
+            <form id="formCliente" onsubmit="guardarCliente(event)">
+                <input type="hidden" id="clienteId">
+                
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label>Nombre / Razón Social *</label>
+                        <input type="text" id="cliNombre" required placeholder="Ej: Traverso Brenda Lara">
+                    </div>
+                    <div class="form-group">
+                        <label>Nombre Fantasía / Rubro</label>
+                        <input type="text" id="cliFantasia" placeholder="Ej: Peluquería / SPA / Abogado">
+                    </div>
+                    <div class="form-group">
+                        <label>CUIT *</label>
+                        <input type="text" id="cliCuit" required placeholder="20-12345678-9">
+                    </div>
+                    <div class="form-group">
+                        <label>Condición frente al IVA *</label>
+                        <select id="cliIva">
+                            <option value="Monotributo">Monotributo</option>
+                            <option value="Responsable Inscripto">Responsable Inscripto</option>
+                            <option value="Exento / Otros">Exento / Otros</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Teléfono / Email</label>
+                        <input type="text" id="cliContacto" placeholder="Celular o correo">
+                    </div>
+                    <div class="form-group">
+                        <label>Honorario Mensual Base ($) *</label>
+                        <input type="number" id="cliHonorario" required min="0" step="100" value="0">
+                    </div>
+                </div>
+
+                <div class="form-section">
+                    <label class="section-title">Obligaciones Activas (Generan tareas automáticas cada mes):</label>
+                    <div class="checkbox-grid" id="modulosCheckboxes">
+                        <label class="chk-pill"><input type="checkbox" value="monotributo"> Monotributo (Control Tope / VEP)</label>
+                        <label class="chk-pill"><input type="checkbox" value="iva"> DDJJ IVA Mensual</label>
+                        <label class="chk-pill"><input type="checkbox" value="iibb_local"> IIBB Local (ARBA / ATER / etc.)</label>
+                        <label class="chk-pill"><input type="checkbox" value="cm"> Convenio Multilateral (SIFERE)</label>
+                        <label class="chk-pill"><input type="checkbox" value="tasa_muni"> Tasa Municipal / APR / Monotasa</label>
+                        <label class="chk-pill"><input type="checkbox" value="domestica"> Empleada Doméstica (Recibo / VEP)</label>
+                        <label class="chk-pill"><input type="checkbox" value="sueldos"> Sueldos y Cargas Sociales (F.931)</label>
+                    </div>
+                </div>
+
+                <div class="form-section">
+                    <div class="section-header-inline">
+                        <label class="section-title">Accesos y Claves (ARCA, ARBA, AGIP, ATER, Portales):</label>
+                        <button type="button" class="btn btn-sm btn-outline" onclick="agregarFilaClave()">+ Agregar Acceso</button>
+                    </div>
+                    <div id="contenedorClaves"></div>
+                </div>
+
+                <div class="form-group">
+                    <label>Notas / Observaciones internas</label>
+                    <textarea id="cliNotas" rows="2" placeholder="Ej: Débito automático en tarjeta, no facturar obras sociales, etc."></textarea>
+                </div>
+
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline" onclick="cerrarModal('modalCliente')">Cancelar</button>
+                    <button type="submit" class="btn btn-primary">Guardar Cliente</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODAL REGISTRAR COBRO -->
+    <div id="modalCobro" class="modal">
+        <div class="modal-content modal-sm">
+            <div class="modal-header">
+                <h2 id="modalCobroTitulo">Registrar Cobro</h2>
+                <button class="close-btn" onclick="cerrarModal('modalCobro')">&times;</button>
+            </div>
+            <form id="formCobro" onsubmit="guardarCobro(event)">
+                <input type="hidden" id="cobroClienteId">
+                <div class="form-group">
+                    <label>Honorario Pactado del Mes ($)</label>
+                    <input type="number" id="cobroPactado" required min="0" step="100">
+                </div>
+                <div class="form-group">
+                    <label>Monto Total Cobrado en el Mes ($)</label>
+                    <input type="number" id="cobroPagado" required min="0" step="100">
+                </div>
+                <div class="form-group">
+                    <label>Comprobante / Medio de Pago</label>
+                    <select id="cobroMedio">
+                        <option value="Pendiente">Pendiente</option>
+                        <option value="Efectivo / Informal">Efectivo / Informal</option>
+                        <option value="Transferencia">Transferencia</option>
+                        <option value="Factura C">Factura C Emitida</option>
+                        <option value="Factura A">Factura A Emitida</option>
+                    </select>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline" onclick="cerrarModal('modalCobro')">Cancelar</button>
+                    <button type="submit" class="btn btn-primary">Guardar Cobro</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div id="toast" class="toast"></div>
+
+    <script src="app.js"></script>
+</body>
+</html>
+
