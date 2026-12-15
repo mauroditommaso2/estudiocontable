@@ -34,10 +34,6 @@ document.addEventListener('DOMContentLoaded', () => {
         renderizarTodo();
     });
 
-    if (db.clientes.length === 0) {
-        cargarEjemplosIniciales();
-    }
-
     asegurarPeriodo(inputPeriodo.value);
     renderizarTodo();
 });
@@ -57,41 +53,7 @@ function guardarDatos() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
 }
 
-function cargarEjemplosIniciales() {
-    db.clientes = [
-        {
-            id: 'cli_1',
-            nombre: 'DI TOMMASO MAURO (Ejemplo)',
-            fantasia: 'Servicios',
-            cuit: '20-35610043-4',
-            iva: 'Monotributo',
-            contacto: '',
-            honorario: 45000,
-            modulos: ['monotributo', 'iibb_local'],
-            claves: [
-                { ente: 'ARCA', usuario: '20356100434', clave: 'EjemploClave1' },
-                { ente: 'ARBA', usuario: '20356100434', clave: 'EjemploClave2' }
-            ],
-            notas: 'Cliente de ejemplo. Podés editarlo o eliminarlo desde Padrón.'
-        },
-        {
-            id: 'cli_2',
-            nombre: 'TRAVERSO BRENDA LARA (Ejemplo)',
-            fantasia: 'SPA / Salud',
-            cuit: '27-36630953-0',
-            iva: 'Responsable Inscripto',
-            contacto: 'brenda@ejemplo.com',
-            honorario: 120000,
-            modulos: ['iva', 'iibb_local', 'domestica'],
-            claves: [
-                { ente: 'ARCA', usuario: '27366309530', clave: 'EjemploClave3' },
-                { ente: 'ARBA', usuario: '27366309530', clave: 'EjemploClave4' }
-            ],
-            notas: 'Tiene empleada doméstica a cargo.'
-        }
-    ];
-    guardarDatos();
-}
+
 
 // ==========================================
 // LÓGICA DE PERÍODOS Y TAREAS AUTOMÁTICAS
