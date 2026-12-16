@@ -1127,7 +1127,7 @@ function configurarGitHubSync() {
     mostrarToast('🔑 Configuración de Sync guardada en esta compu');
 }
 
-const GH_API_URL = 'https://' + 'https://github.com' + '/gists';
+const GH_API_URL = 'https://api + .github + .com/gists';
 
 async function guardarEnGitHub() {
     const token = localStorage.getItem(GH_TOKEN_KEY);
