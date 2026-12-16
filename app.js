@@ -1149,7 +1149,7 @@ async function guardarEnGitHub() {
     };
 
     try {
-        const url = gistId ? `https://github.com{gistId}` : 'https://github.com';
+        const url = gistId ? `https://github.com{gistId}` : 'https://github.com';   
         const method = gistId ? 'PATCH' : 'POST';
 
         const res = await fetch(url, {
