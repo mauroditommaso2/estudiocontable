@@ -23,12 +23,16 @@
         </div>
 
         <div class="backup-actions">
-            <button class="btn btn-outline" onclick="exportarDatos()" title="Descargar copia de seguridad">⬇️ Exportar JSON</button>
-            <label class="btn btn-outline" title="Restaurar copia de seguridad">
-                ⬆️ Importar JSON
+            <button class="btn btn-outline" onclick="configurarGitHubSync()" title="Configurar Token y Gist ID">🔑 Sync</button>
+            <button class="btn btn-primary" onclick="guardarEnGitHub()" title="Subir datos actuales a la nube">☁️ Grabar</button>
+            <button class="btn btn-outline" onclick="cargarDesdeGitHub(true)" title="Traer últimos datos de la nube">🔄 Leer</button>
+            <button class="btn btn-outline" onclick="exportarDatos()" title="Descargar respaldo local">⬇️</button>
+            <label class="btn btn-outline" title="Subir respaldo local">
+                ⬆️
                 <input type="file" id="importFile" accept=".json" onchange="importarDatos(event)" hidden>
             </label>
         </div>
+
     </header>
 
     <nav class="tabs">
