@@ -71,19 +71,23 @@ function asegurarPeriodo(periodo) {
     const pData = db.periodos[periodo].clientes;
 
     db.clientes.forEach(cli => {
+        const inicio = cli.fechaInicio || getPeriodoActivo();
+        const correspondeCobro = periodo >= inicio;
+
         if (!pData[cli.id]) {
             pData[cli.id] = {
-                tareas: generarTareasBase(cli.modulos),
+                tareas: correspondeCobro ? generarTareasBase(cli.modulos) : [],
                 cobro: {
-                    pactado: Number(cli.honorario) || 0,
+                    pactado: correspondeCobro ? (Number(cli.honorario) || 0) : 0,
                     pagado: 0,
-                    medio: 'Pendiente'
+                    medio: correspondeCobro ? 'Pendiente' : 'No activo'
                 }
             };
         }
     });
     guardarDatos();
 }
+
 
 function generarTareasBase(modulos = []) {
     const lista = [];
@@ -321,6 +325,22 @@ function renderizarPadron() {
 // ==========================================
 // HONORARIOS Y COBROS
 // ==========================================
+function calcularDeudaAnterior(cli, periodoActual) {
+    let deuda = Number(cli.deudaInicial) || 0;
+    const inicio = cli.fechaInicio || periodoActual;
+
+    Object.keys(db.periodos).forEach(per => {
+        if (per >= inicio && per < periodoActual) {
+            const reg = db.periodos[per]?.clientes[cli.id];
+            if (reg) {
+                const saldo = (Number(reg.cobro.pactado) || 0) - (Number(reg.cobro.pagado) || 0);
+                if (saldo > 0) deuda += saldo;
+            }
+        }
+    });
+    return deuda;
+}
+
 function renderizarHonorarios(periodo) {
     const tbody = document.getElementById('tabla-honorarios');
     const filtroTexto = document.getElementById('buscarHonorarios').value.toLowerCase();
@@ -337,22 +357,25 @@ function renderizarHonorarios(periodo) {
 
         const pactado = Number(reg.cobro.pactado) || 0;
         const pagado = Number(reg.cobro.pagado) || 0;
-        const saldo = pactado - pagado;
+        const saldoMes = pactado - pagado;
+        const deudaAnt = calcularDeudaAnterior(cli, periodo);
+        const saldoTotal = saldoMes + deudaAnt;
 
-        if (filtroPago === 'deuda' && saldo <= 0) return;
-        if (filtroPago === 'pagado' && saldo > 0) return;
+        if (filtroPago === 'deuda' && saldoTotal <= 0) return;
+        if (filtroPago === 'pagado' && saldoTotal > 0) return;
 
         const tr = document.createElement('tr');
         tr.innerHTML = `
             <td>
-                <strong>${cli.nombre}</strong><br>
+                <strong class="client-link" onclick="abrirDetalleCliente('${cli.id}')">${cli.nombre}</strong><br>
                 <small style="color:var(--muted)">${cli.cuit}</small>
             </td>
             <td>${cli.iva}</td>
             <td>${formatearMoneda(pactado)}</td>
             <td style="color:var(--success); font-weight:600;">${formatearMoneda(pagado)}</td>
-            <td style="color:${saldo > 0 ? 'var(--danger)' : 'var(--muted)'}; font-weight:700;">
-                ${saldo > 0 ? formatearMoneda(saldo) : '✅ Saldado'}
+            <td style="color:${saldoTotal > 0 ? 'var(--danger)' : 'var(--muted)'}; font-weight:700;">
+                ${saldoTotal > 0 ? formatearMoneda(saldoTotal) : '✅ Saldado'}
+                ${deudaAnt > 0 ? `<br><small style="font-weight:500;">(Incl. ${formatearMoneda(deudaAnt)} anterior)</small>` : ''}
             </td>
             <td>${reg.cobro.medio || 'Pendiente'}</td>
             <td>
@@ -417,6 +440,8 @@ function actualizarHonorariosMasivo() {
 // ALTA, EDICIÓN Y BAJA DE CLIENTES
 // ==========================================
 function abrirModalCliente() {
+    document.getElementById('cliFechaInicio').value = getPeriodoActivo();
+    document.getElementById('cliDeudaInicial').value = 0;
     document.getElementById('modalClienteTitulo').textContent = 'Nuevo Cliente';
     document.getElementById('formCliente').reset();
     document.getElementById('clienteId').value = '';
@@ -430,6 +455,8 @@ function editarCliente(id) {
     const cli = db.clientes.find(c => c.id === id);
     if (!cli) return;
 
+    document.getElementById('cliFechaInicio').value = cli.fechaInicio || getPeriodoActivo();
+    document.getElementById('cliDeudaInicial').value = cli.deudaInicial || 0;
     document.getElementById('modalClienteTitulo').textContent = 'Editar Cliente';
     document.getElementById('clienteId').value = cli.id;
     document.getElementById('cliNombre').value = cli.nombre;
@@ -497,6 +524,9 @@ function guardarCliente(e) {
         notas: document.getElementById('cliNotas').value.trim(),
         categoriaMono: document.getElementById('cliCategoriaMono').value,
         facturacionMensual: id ? (db.clientes.find(c => c.id === id)?.facturacionMensual || {}) : {},
+        fechaInicio: document.getElementById('cliFechaInicio').value || getPeriodoActivo(),
+        deudaInicial: Number(document.getElementById('cliDeudaInicial').value) || 0,
+
 
     };
 
@@ -514,6 +544,16 @@ function guardarCliente(e) {
         const reg = db.periodos[periodo].clientes[datosCliente.id];
         if (!id) reg.cobro.pactado = datosCliente.honorario;
     }
+
+    Object.keys(db.periodos).forEach(per => {
+        const reg = db.periodos[per]?.clientes[datosCliente.id];
+        if (reg && per < datosCliente.fechaInicio && (Number(reg.cobro.pagado) || 0) === 0) {
+            reg.cobro.pactado = 0;
+            reg.cobro.medio = 'No activo';
+            reg.tareas = [];
+    }
+});
+
 
     guardarDatos();
     cerrarModal('modalCliente');
