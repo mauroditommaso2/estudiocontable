@@ -194,7 +194,7 @@
                         <input type="number" id="cliHonorario" required min="0" step="100" value="0">
                     </div>
                     <div class="form-group">
-                        <label>Cobrar desde (Mes/Año)</label>
+                        <label>Primer Mes de Cobro (Mes vencido)</label>
                         <input type="month" id="cliFechaInicio">
                     </div>
                     <div class="form-group">
@@ -246,13 +246,18 @@
             </div>
             <form id="formCobro" onsubmit="guardarCobro(event)">
                 <input type="hidden" id="cobroClienteId">
+                <div id="infoDeudaAnteriorModal" style="display:none; background:#fef3c7; color:#92400e; padding:10px; border-radius:8px; font-size:12px; margin-bottom:12px;"></div>
                 <div class="form-group">
                     <label>Honorario Pactado del Mes ($)</label>
                     <input type="number" id="cobroPactado" required min="0" step="100">
                 </div>
                 <div class="form-group">
-                    <label>Monto Total Cobrado en el Mes ($)</label>
+                    <label>Monto Cobrado del Mes Actual ($)</label>
                     <input type="number" id="cobroPagado" required min="0" step="100">
+                </div>
+                <div class="form-group" id="grupoPagoDeudaAnt" style="display:none;">
+                    <label>Abono a Cuenta de Deuda Anterior ($)</label>
+                    <input type="number" id="cobroDeudaAnt" min="0" step="100" value="0">
                 </div>
                 <div class="form-group">
                     <label>Comprobante / Medio de Pago</label>
@@ -269,8 +274,7 @@
                     <button type="submit" class="btn btn-primary">Guardar Cobro</button>
                 </div>
             </form>
-        </div>
-    </div>
+
     
         <!-- MODAL ESCALA MONOTRIBUTO -->
     <div id="modalEscala" class="modal">
