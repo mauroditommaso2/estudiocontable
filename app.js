@@ -563,45 +563,7 @@ function importarDatos(event) {
     };
     reader.readAsText(file);
 }
-/* DETALLE MONOTRIBUTO ESTILO ARCA */
-.client-link { cursor: pointer; color: var(--primary); transition: 0.15s; }
-.client-link:hover { text-decoration: underline; color: var(--primary-hover); }
 
-.arca-card {
-    background: white; border-radius: 14px; border: 1px solid var(--border);
-    padding: 24px; margin-bottom: 22px; box-shadow: 0 2px 6px rgba(0,0,0,0.04);
-}
-.arca-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 10px; }
-.arca-subtitle { font-size: 12px; font-weight: 700; color: var(--muted); letter-spacing: 0.5px; text-transform: uppercase; }
-.arca-big-number { font-size: 32px; font-weight: 800; color: var(--text); margin-top: 4px; }
-.arca-tope { font-size: 16px; font-weight: 500; color: var(--muted); }
-.cat-pill {
-    background: #f1f5f9; border: 1px solid #cbd5e1; padding: 5px 12px;
-    border-radius: 8px; font-weight: 700; font-size: 13px; color: var(--text);
-}
-.progress-track {
-    width: 100%; height: 8px; background: #e2e8f0; border-radius: 99px; overflow: hidden; margin: 14px 0 8px;
-}
-.progress-fill { height: 100%; border-radius: 99px; transition: width 0.3s ease; }
-.prog-ok { background: #16a34a; }
-.prog-warn { background: #f59e0b; }
-.prog-danger { background: #ef4444; }
-
-.semestre-box {
-    margin-top: 20px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden;
-}
-.semestre-row {
-    display: flex; justify-content: space-between; align-items: center;
-    padding: 12px 16px; border-bottom: 1px solid var(--border); font-size: 14px;
-}
-.semestre-row:last-child { border-bottom: none; background: #f8fafc; font-weight: 700; }
-
-.grid-24-meses {
-    display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin-top: 14px;
-}
-.mes-input-card {
-    background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px;
-}
 .mes-input-card label { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; color: #334155; margin-bottom: 6px; }
 .mes-input-card input {
     width: 100%; padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; font-weight: 600; text-align: right;
