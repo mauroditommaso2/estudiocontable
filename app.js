@@ -118,6 +118,9 @@ function renderizarTodo() {
     renderizarTablero(periodo);
     renderizarPadron();
     renderizarHonorarios(periodo);
+    actualizarSelectorDetalle();
+    if (clienteDetalleId) renderizarDetalleCliente();
+
 }
 
 function formatearMoneda(num) {
@@ -208,10 +211,10 @@ function renderizarTablero(periodo) {
             <div>
                 <div class="card-top">
                     <div>
-                        <h3>${cli.nombre}</h3>
+                        <h3 class="client-link" onclick="abrirDetalleCliente('${cli.id}')" title="Abrir detalle y control de 24 meses">${cli.nombre}</h3>
                         <div class="card-meta">CUIT: ${cli.cuit} ${cli.fantasia ? '• ' + cli.fantasia : ''}</div>
                     </div>
-                    <span class="badge ${badgeClass}">${cli.iva}</span>
+                    <span class="badge ${badgeClass}">${cli.iva === 'Monotributo' ? 'Mono Cat. ' + (cli.categoriaMono || 'A') : cli.iva}</span>
                 </div>
                 <ul class="task-list">${tareasHTML || '<li class="card-meta">Sin tareas asignadas este mes.</li>'}</ul>
                 <div class="add-custom-task">
@@ -293,8 +296,8 @@ function renderizarPadron() {
         card.innerHTML = `
             <div class="card-top">
                 <div>
-                    <h3>${cli.nombre}</h3>
-                    <div class="card-meta">CUIT: <span class="copy-chip" onclick="copiarTexto('${cli.cuit}')">${cli.cuit}</span> • ${cli.iva}</div>
+                    <h3 class="client-link" onclick="abrirDetalleCliente('${cli.id}')">${cli.nombre}</h3>
+                    <div class="card-meta">CUIT: <span class="copy-chip" onclick="copiarTexto('${cli.cuit}')">${cli.cuit}</span> • ${cli.iva}${cli.iva === 'Monotributo' ? ' (Cat. ' + (cli.categoriaMono || 'A') + ')' : ''}</div>
                     ${cli.telefono ? `<div class="card-meta">📞 <span class="copy-chip" onclick="copiarTexto('${cli.telefono}')">${cli.telefono}</span></div>` : ''}
                     ${cli.email ? `<div class="card-meta">✉️ <span class="copy-chip" onclick="copiarTexto('${cli.email}')">${cli.email}</span></div>` : ''}
                 </div>
@@ -434,6 +437,7 @@ function editarCliente(id) {
     document.getElementById('cliEmail').value = cli.email || '';
     document.getElementById('cliHonorario').value = cli.honorario || 0;
     document.getElementById('cliNotas').value = cli.notas || '';
+    document.getElementById('cliCategoriaMono').value = cli.categoriaMono || 'A';
 
     document.querySelectorAll('#modulosCheckboxes input').forEach(chk => {
         chk.checked = (cli.modulos || []).includes(chk.value);
@@ -486,6 +490,9 @@ function guardarCliente(e) {
         modulos,
         claves,
         notas: document.getElementById('cliNotas').value.trim()
+        categoriaMono: document.getElementById('cliCategoriaMono').value,
+        facturacionMensual: id ? (db.clientes.find(c => c.id === id)?.facturacionMensual || {}) : {},
+
     };
 
     if (id) {
@@ -567,4 +574,254 @@ function importarDatos(event) {
 .mes-input-card label { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; color: #334155; margin-bottom: 6px; }
 .mes-input-card input {
     width: 100%; padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; font-weight: 600; text-align: right;
+}
+// ==========================================
+// ESCALA MONOTRIBUTO Y FICHA DETALLADA (24 MESES)
+// ==========================================
+const ESCALA_MONO_DEFAULT = {
+    A: 10277988.13,
+    B: 15058447.71,
+    C: 21113696.52,
+    D: 30628651.43,
+    E: 30833964.37,
+    F: 38642048.36,
+    G: 46211109.37,
+    H: 70113407.33,
+    I: 78479211.62,
+    J: 89872640.30,
+    K: 108357084.05
+};
+
+let clienteDetalleId = null;
+
+function getEscalaMono() {
+    if (!db.escalaMono) {
+        db.escalaMono = { ...ESCALA_MONO_DEFAULT };
+        guardarDatos();
+    }
+    return db.escalaMono;
+}
+
+function calcularCategoriaCorrespondiente(total12Meses) {
+    const escala = getEscalaMono();
+    const cats = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K'];
+    for (const c of cats) {
+        if (total12Meses <= (Number(escala[c]) || 0)) {
+            return c;
+        }
+    }
+    return 'EXCEDIDO';
+}
+
+function generarUltimos24Meses(periodoBase) {
+    const [anioStr, mesStr] = periodoBase.split('-');
+    let anio = parseInt(anioStr, 10);
+    let mes = parseInt(mesStr, 10);
+    const meses = [];
+
+    for (let i = 0; i < 24; i++) {
+        meses.unshift(`${anio}-${String(mes).padStart(2, '0')}`);
+        mes--;
+        if (mes === 0) {
+            mes = 12;
+            anio--;
+        }
+    }
+    return meses;
+}
+
+function formatearMesCorto(ym) {
+    const nombres = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+    const [a, m] = ym.split('-');
+    return `${nombres[parseInt(m, 10) - 1]} ${a}`;
+}
+
+function formatearMonedaDecimales(num) {
+    return '$ ' + (Number(num) || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function abrirDetalleCliente(id) {
+    if (!id) return;
+    clienteDetalleId = id;
+
+    document.querySelectorAll('.vista').forEach(v => v.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.getElementById('vista-detalle').classList.add('active');
+    document.getElementById('tab-detalle-btn').classList.add('active');
+
+    actualizarSelectorDetalle();
+    renderizarDetalleCliente();
+}
+
+function actualizarSelectorDetalle() {
+    const sel = document.getElementById('selectorClienteDetalle');
+    if (!sel) return;
+    sel.innerHTML = '<option value="">-- Seleccioná un cliente --</option>' +
+        db.clientes.map(c => `<option value="${c.id}" ${c.id === clienteDetalleId ? 'selected' : ''}>${c.nombre} (${c.iva}${c.iva === 'Monotributo' ? ' Cat. ' + (c.categoriaMono || 'A') : ''})</option>`).join('');
+}
+
+function actualizarFacturacionMes(clienteId, ym, valor) {
+    const cli = db.clientes.find(c => c.id === clienteId);
+    if (!cli) return;
+    if (!cli.facturacionMensual) cli.facturacionMensual = {};
+    cli.facturacionMensual[ym] = parseFloat(valor) || 0;
+    guardarDatos();
+    renderizarDetalleCliente();
+}
+function renderizarDetalleCliente() {
+    const cont = document.getElementById('contenido-detalle');
+    const cli = db.clientes.find(c => c.id === clienteDetalleId);
+    if (!cli) {
+        cont.innerHTML = '<div class="arca-card"><p class="card-meta">Seleccioná un cliente arriba o hacé clic sobre su nombre en el Tablero/Padrón.</p></div>';
+        return;
+    }
+
+    if (!cli.facturacionMensual) cli.facturacionMensual = {};
+
+    const periodoActivo = getPeriodoActivo();
+    const lista24 = generarUltimos24Meses(periodoActivo);
+    const ultimos12 = lista24.slice(12);
+    const anteriores12 = lista24.slice(0, 12);
+
+    const total12 = ultimos12.reduce((acc, ym) => acc + (Number(cli.facturacionMensual[ym]) || 0), 0);
+    const sem1_ult12 = ultimos12.slice(0, 6).reduce((acc, ym) => acc + (Number(cli.facturacionMensual[ym]) || 0), 0);
+    const sem2_ult12 = ultimos12.slice(6, 12).reduce((acc, ym) => acc + (Number(cli.facturacionMensual[ym]) || 0), 0);
+
+    const totalAnt12 = anteriores12.reduce((acc, ym) => acc + (Number(cli.facturacionMensual[ym]) || 0), 0);
+    const sem1_ant12 = anteriores12.slice(0, 6).reduce((acc, ym) => acc + (Number(cli.facturacionMensual[ym]) || 0), 0);
+    const sem2_ant12 = anteriores12.slice(6, 12).reduce((acc, ym) => acc + (Number(cli.facturacionMensual[ym]) || 0), 0);
+
+    const escala = getEscalaMono();
+    const catActual = cli.categoriaMono || 'A';
+    const topeActual = Number(escala[catActual]) || 0;
+    const pctConsumido = topeActual > 0 ? (total12 / topeActual) * 100 : 0;
+    const saldoDisponible = topeActual - total12;
+    const progClass = pctConsumido > 100 ? 'prog-danger' : (pctConsumido >= 80 ? 'prog-warn' : 'prog-ok');
+
+    const catRecatActual = calcularCategoriaCorrespondiente(total12);
+    const catRecatAnterior = calcularCategoriaCorrespondiente(totalAnt12);
+
+    let bloqueArcaHTML = '';
+    if (cli.iva === 'Monotributo') {
+        bloqueArcaHTML = `
+            <div class="arca-card">
+                <div class="arca-header">
+                    <div>
+                        <div class="arca-subtitle">FACTURACIÓN ÚLTIMOS 12 MESES (${formatearMesCorto(ultimos12[0])} - ${formatearMesCorto(ultimos12[11])})</div>
+                        <div class="arca-big-number">
+                            ${formatearMonedaDecimales(total12)}
+                            <span class="arca-tope">/ ${formatearMonedaDecimales(topeActual)}</span>
+                        </div>
+                    </div>
+                    <span class="cat-pill">Cat. ${catActual}</span>
+                </div>
+
+                <div class="progress-track">
+                    <div class="progress-fill ${progClass}" style="width: ${Math.min(pctConsumido, 100)}%"></div>
+                </div>
+                <div style="display:flex; justify-content:space-between; font-size:13px; color:var(--muted);">
+                    <span><strong>${pctConsumido.toFixed(1).replace('.', ',')}% consumido</strong></span>
+                    <span>${saldoDisponible >= 0 ? 'Disponible a facturar: <strong style="color:var(--success)">' + formatearMonedaDecimales(saldoDisponible) + '</strong>' : '<strong style="color:var(--danger)">Excedido por ' + formatearMonedaDecimales(Math.abs(saldoDisponible)) + '</strong>'}</span>
+                </div>
+
+                <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap:16px; margin-top:20px;">
+                    <div class="semestre-box">
+                        <div style="padding:10px 16px; background:#f1f5f9; font-size:12px; font-weight:700; color:#475569;">
+                            📅 CONTROL SEMESTRAL ANTERIOR (${formatearMesCorto(anteriores12[0])} – ${formatearMesCorto(anteriores12[11])})
+                        </div>
+                        <div class="semestre-row">
+                            <span>1.er semestre (${formatearMesCorto(anteriores12[0])} - ${formatearMesCorto(anteriores12[5])})</span>
+                            <span>${formatearMonedaDecimales(sem1_ant12)}</span>
+                        </div>
+                        <div class="semestre-row">
+                            <span>2.º semestre (${formatearMesCorto(anteriores12[6])} - ${formatearMesCorto(anteriores12[11])})</span>
+                            <span>${formatearMonedaDecimales(sem2_ant12)}</span>
+                        </div>
+                        <div class="semestre-row">
+                            <span>TOTAL ANUAL</span>
+                            <span>${formatearMonedaDecimales(totalAnt12)} &nbsp;<span class="cat-pill">Cat. ${catRecatAnterior}</span></span>
+                        </div>
+                    </div>
+
+                    <div class="semestre-box">
+                        <div style="padding:10px 16px; background:#eff6ff; font-size:12px; font-weight:700; color:var(--primary);">
+                            📅 CONTROL SEMESTRAL ACTUAL (${formatearMesCorto(ultimos12[0])} – ${formatearMesCorto(ultimos12[11])})
+                        </div>
+                        <div class="semestre-row">
+                            <span>1.er semestre (${formatearMesCorto(ultimos12[0])} - ${formatearMesCorto(ultimos12[5])})</span>
+                            <span>${formatearMonedaDecimales(sem1_ult12)}</span>
+                        </div>
+                        <div class="semestre-row">
+                            <span>2.º semestre (${formatearMesCorto(ultimos12[6])} - ${formatearMesCorto(ultimos12[11])})</span>
+                            <span>${formatearMonedaDecimales(sem2_ult12)}</span>
+                        </div>
+                        <div class="semestre-row">
+                            <span>TOTAL ANUAL</span>
+                            <span>${formatearMonedaDecimales(total12)} &nbsp;<span class="cat-pill">Cat. ${catRecatActual}</span></span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    const inputs24HTML = lista24.map((ym, idx) => {
+        const val = cli.facturacionMensual[ym] || '';
+        const esUltimos12 = idx >= 12;
+        return `
+            <div class="mes-input-card" style="${esUltimos12 ? 'border-left: 3px solid var(--primary);' : ''}">
+                <label>
+                    <span>${formatearMesCorto(ym)}</span>
+                    <small style="color:var(--muted)">${esUltimos12 ? 'Últ. 12m' : 'Ant. 12m'}</small>
+                </label>
+                <input type="number" step="0.01" placeholder="0,00" value="${val}"
+                    onchange="actualizarFacturacionMes('${cli.id}', '${ym}', this.value)">
+            </div>
+        `;
+    }).join('');
+
+    cont.innerHTML = `
+        <div class="arca-card" style="padding:18px 24px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                <div>
+                    <h2 style="font-size:20px;">${cli.nombre}</h2>
+                    <div class="card-meta">CUIT: ${cli.cuit} • ${cli.iva}${cli.iva === 'Monotributo' ? ' • Categoría ' + catActual : ''}</div>
+                </div>
+                <button class="btn btn-sm btn-outline" onclick="editarCliente('${cli.id}')">✏️ Editar Ficha / Categoría</button>
+            </div>
+        </div>
+        ${bloqueArcaHTML}
+        <div class="arca-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                <h3 style="font-size:16px;">📊 Facturación Mensual (Últimos 24 Meses)</h3>
+                <small style="color:var(--muted);">Los cambios recalculan los topes y semestres al instante</small>
+            </div>
+            <div class="grid-24-meses">${inputs24HTML}</div>
+        </div>
+    `;
+}
+
+function abrirModalTablaMono() {
+    const escala = getEscalaMono();
+    const cont = document.getElementById('inputsEscalaMono');
+    cont.innerHTML = Object.keys(ESCALA_MONO_DEFAULT).map(cat => `
+        <div class="form-group" style="flex-direction:row; align-items:center; justify-content:space-between; gap:10px;">
+            <label style="min-width:110px;">Categoría <strong>${cat}</strong></label>
+            <input type="number" step="0.01" id="escala_cat_${cat}" value="${escala[cat]}" required style="text-align:right; flex:1;">
+        </div>
+    `).join('');
+    document.getElementById('modalEscala').classList.add('open');
+}
+
+function guardarEscalaMono(e) {
+    e.preventDefault();
+    const nueva = {};
+    Object.keys(ESCALA_MONO_DEFAULT).forEach(cat => {
+        nueva[cat] = parseFloat(document.getElementById('escala_cat_' + cat).value) || 0;
+    });
+    db.escalaMono = nueva;
+    guardarDatos();
+    cerrarModal('modalEscala');
+    renderizarDetalleCliente();
+    mostrarToast('⚙️ Escala de Monotributo actualizada');
 }
