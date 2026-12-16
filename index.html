@@ -35,6 +35,7 @@
         <button class="tab-btn active" onclick="cambiarVista('tablero', this)">📋 Tablero Mensual</button>
         <button class="tab-btn" onclick="cambiarVista('clientes', this)">👥 Padrón y Claves</button>
         <button class="tab-btn" onclick="cambiarVista('honorarios', this)">💰 Cobro de Honorarios</button>
+        <button class="tab-btn" id="tab-detalle-btn" onclick="cambiarVista('detalle', this)">🔍 Detalle Cliente</button>
     </nav>
 
     <main class="container">
@@ -109,6 +110,21 @@
                 </table>
             </div>
         </section>
+        
+        <!-- VISTA 4: FICHA DETALLADA DEL CLIENTE -->
+        <section id="vista-detalle" class="vista">
+            <div class="toolbar" style="justify-content: space-between; align-items: center;">
+                <div style="display:flex; gap:10px; align-items:center; flex:1;">
+                    <select id="selectorClienteDetalle" onchange="abrirDetalleCliente(this.value)" style="max-width: 350px; font-weight:600;">
+                        <option value="">-- Seleccioná un cliente --</option>
+                    </select>
+                    <button class="btn btn-outline btn-sm" onclick="abrirModalTablaMono()">⚙️ Escala Monotributo</button>
+                </div>
+                <button class="btn btn-outline" onclick="cambiarVista('tablero', document.querySelector('.tab-btn'))">← Volver al Tablero</button>
+            </div>
+
+            <div id="contenido-detalle"></div>
+        </section>
     </main>
 
     <!-- MODAL ALTA / EDICIÓN DE CLIENTE -->
@@ -140,8 +156,25 @@
                             <option value="Monotributo">Monotributo</option>
                             <option value="Responsable Inscripto">Responsable Inscripto</option>
                             <option value="Exento / Otros">Exento / Otros</option>
+                        </select>  
+                    </div>
+                    <div class="form-group" id="grupoCategoriaMono">
+                        <label>Categoría Monotributo</label>
+                        <select id="cliCategoriaMono">
+                            <option value="A">Categoría A</option>
+                            <option value="B">Categoría B</option>
+                            <option value="C">Categoría C</option>
+                            <option value="D">Categoría D</option>
+                            <option value="E">Categoría E</option>
+                            <option value="F">Categoría F</option>
+                            <option value="G">Categoría G</option>
+                            <option value="H">Categoría H</option>
+                            <option value="I">Categoría I</option>
+                            <option value="J">Categoría J</option>
+                            <option value="K">Categoría K</option>
                         </select>
                     </div>
+
                     <div class="form-group">
                         <label>Teléfono / WhatsApp</label>
                         <input type="tel" id="cliTelefono" placeholder="Ej: 221 555-1234">
@@ -224,6 +257,24 @@
             </form>
         </div>
     </div>
+    
+        <!-- MODAL ESCALA MONOTRIBUTO -->
+    <div id="modalEscala" class="modal">
+        <div class="modal-content modal-sm">
+            <div class="modal-header">
+                <h2>Topes Anuales Monotributo</h2>
+                <button class="close-btn" onclick="cerrarModal('modalEscala')">&times;</button>
+            </div>
+            <form onsubmit="guardarEscalaMono(event)">
+                <div id="inputsEscalaMono" style="max-height: 55vh; overflow-y: auto;"></div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline" onclick="cerrarModal('modalEscala')">Cancelar</button>
+                    <button type="submit" class="btn btn-primary">Guardar Escala</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
 
     <div id="toast" class="toast"></div>
 
