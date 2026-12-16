@@ -1223,6 +1223,8 @@ async function guardarEnGitHub() {
     let gistId = localStorage.getItem(GH_GIST_KEY);
     mostrarToast('⏳ Grabando en GitHub...');
 
+    db.ultimaActualizacion = new Date().toISOString();
+
     const payload = {
         description: 'Base de Datos Estudio Contable (Privado)',
         public: false,
@@ -1247,6 +1249,11 @@ async function guardarEnGitHub() {
             body: JSON.stringify(payload)
         });
 
+        if (res.status === 409) {
+            mostrarToast('☁️ La nube ya tenía estos mismos datos al día');
+            return;
+        }
+
         if (!res.ok) {
             const errData = await res.json().catch(() => ({}));
             throw new Error(errData.message || ('HTTP ' + res.status));
@@ -1264,6 +1271,7 @@ async function guardarEnGitHub() {
         alert('❌ Error de GitHub: ' + err.message);
     }
 }
+
 
 async function cargarDesdeGitHub(manual = false) {
     const token = localStorage.getItem(GH_TOKEN_KEY);
