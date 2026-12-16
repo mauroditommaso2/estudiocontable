@@ -489,7 +489,7 @@ function guardarCliente(e) {
         honorario: Number(document.getElementById('cliHonorario').value) || 0,
         modulos,
         claves,
-        notas: document.getElementById('cliNotas').value.trim()
+        notas: document.getElementById('cliNotas').value.trim(),
         categoriaMono: document.getElementById('cliCategoriaMono').value,
         facturacionMensual: id ? (db.clientes.find(c => c.id === id)?.facturacionMensual || {}) : {},
 
