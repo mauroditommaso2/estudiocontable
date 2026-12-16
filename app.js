@@ -825,10 +825,13 @@ function getDatosDomestica(cli, periodo) {
     if (!cli.domesticaData[periodo]) {
         cli.domesticaData[periodo] = {
             modo: 'estandar',
+            aumentoPct: 0,
             horas: 16, valorHora: 4170.52, antiguedadPct: 3,
             bono: 0, sac: 0, viaticos: 0, montoVep: 0,
-            valorHoraPactado: 8200, valorBoleto: 1807.70, viajesPorDia: 4,
-            bonoJornadas: 0, montoVepJornadas: 0,
+            aumentoPctJornadas: 0,
+            valorHoraPactado: 8200, antiguedadPctJornadas: 0,
+            valorBoleto: 1807.70, viajesPorDia: 4,
+            bonoJornadas: 0, sacJornadas: 0, montoVepJornadas: 0,
             dias: [
                 { fecha: 'Semana 1', trabajadas: 0, liquidadas: 0, asistio: true },
                 { fecha: 'Semana 2', trabajadas: 0, liquidadas: 0, asistio: true },
@@ -839,6 +842,36 @@ function getDatosDomestica(cli, periodo) {
     }
     return cli.domesticaData[periodo];
 }
+
+function aplicarAumentoDomestica(clienteId, modo, pctValor) {
+    const cli = db.clientes.find(c => c.id === clienteId);
+    const periodo = getPeriodoActivo();
+    const d = getDatosDomestica(cli, periodo);
+    const pct = parseFloat(pctValor) || 0;
+
+    // Buscar valor hora del mes anterior como base; si no existe, usa el actual
+    const [anioStr, mesStr] = periodo.split('-');
+    let anio = parseInt(anioStr, 10);
+    let mes = parseInt(mesStr, 10) - 1;
+    if (mes === 0) { mes = 12; anio--; }
+    const mesAnt = `${anio}-${String(mes).padStart(2, '0')}`;
+    const dAnt = cli.domesticaData?.[mesAnt];
+
+    if (modo === 'estandar') {
+        d.aumentoPct = pct;
+        const base = dAnt ? (Number(dAnt.valorHora) || Number(d.valorHora) || 0) : (Number(d.valorHora) || 0);
+        d.valorHora = Number((base * (1 + pct / 100)).toFixed(2));
+    } else {
+        d.aumentoPctJornadas = pct;
+        const base = dAnt ? (Number(dAnt.valorHoraPactado) || Number(d.valorHoraPactado) || 0) : (Number(d.valorHoraPactado) || 0);
+        d.valorHoraPactado = Number((base * (1 + pct / 100)).toFixed(2));
+    }
+
+    guardarDatos();
+    renderizarDetalleCliente();
+    mostrarToast(`📈 Aumento del ${pct}% aplicado al valor hora`);
+}
+
 
 function cambiarModoDomestica(clienteId, modo) {
     const cli = db.clientes.find(c => c.id === clienteId);
@@ -914,15 +947,20 @@ function copiarResumenDomestica(clienteId) {
         const totLiq = (d.dias || []).reduce((a, b) => a + (Number(b.liquidadas) || 0), 0);
         const diasAsist = (d.dias || []).filter(x => x.asistio).length;
         const sueldo = totLiq * (Number(d.valorHoraPactado) || 0);
+        const ant = sueldo * ((Number(d.antiguedadPctJornadas) || 0) / 100);
         const viajes = diasAsist * (Number(d.viajesPorDia) || 0);
         const viaticos = viajes * (Number(d.valorBoleto) || 0);
-        const total = sueldo + viaticos + (Number(d.bonoJornadas) || 0);
-        texto = `Hola! Detalle Doméstica (${formatearMesCorto(periodo)}):\n• Horas: ${totLiq} hs (${formatearMonedaDecimales(sueldo)})\n• Viáticos (${viajes} viajes): ${formatearMonedaDecimales(viaticos)}\n` +
+        const total = sueldo + ant + viaticos + (Number(d.bonoJornadas) || 0) + (Number(d.sacJornadas) || 0);
+        texto = `Hola! Detalle Doméstica (${formatearMesCorto(periodo)}):\n• Horas: ${totLiq} hs ($${d.valorHoraPactado}) = ${formatearMonedaDecimales(sueldo)}\n` +
+                (Number(d.antiguedadPctJornadas) ? `• Antigüedad (${d.antiguedadPctJornadas}%): ${formatearMonedaDecimales(ant)}\n` : '') +
+                `• Viáticos (${viajes} viajes): ${formatearMonedaDecimales(viaticos)}\n` +
                 (Number(d.bonoJornadas) ? `• Bono: ${formatearMonedaDecimales(d.bonoJornadas)}\n` : '') +
+                (Number(d.sacJornadas) ? `• SAC: ${formatearMonedaDecimales(d.sacJornadas)}\n` : '') +
                 `👉 *Total a transferir: ${formatearMonedaDecimales(total)}*\n👉 *VEP Cargas: ${formatearMonedaDecimales(d.montoVepJornadas)}*`;
     }
     copiarTexto(texto);
 }
+
 function renderizarBloqueDomestica(cli, periodo) {
     if (!(cli.modulos || []).includes('domestica')) return '';
     const d = getDatosDomestica(cli, periodo);
@@ -948,8 +986,9 @@ function renderizarBloqueDomestica(cli, periodo) {
                 </div>
                 <div class="dom-grid-2">
                     <table class="dom-table">
+                        <tr><th>% Aumento (s/ mes ant.)</th><td><input type="number" step="0.1" value="${d.aumentoPct || 0}" onchange="aplicarAumentoDomestica('${cli.id}', 'estandar', this.value)"></td></tr>
+                        <tr><th>Valor Hora ($) (Editable)</th><td><input type="number" step="0.01" value="${d.valorHora}" onchange="updDom('${cli.id}', 'valorHora', this.value)"></td></tr>
                         <tr><th>Horas Trabajadas</th><td><input type="number" step="0.5" value="${d.horas}" onchange="updDom('${cli.id}', 'horas', this.value)"></td></tr>
-                        <tr><th>Valor Hora ($)</th><td><input type="number" step="0.01" value="${d.valorHora}" onchange="updDom('${cli.id}', 'valorHora', this.value)"></td></tr>
                         <tr><th>Antigüedad (%)</th><td><input type="number" step="0.5" value="${d.antiguedadPct}" onchange="updDom('${cli.id}', 'antiguedadPct', this.value)"></td></tr>
                         <tr><th>Monto VEP / Cargas ($)</th><td><input type="number" step="0.01" value="${d.montoVep}" onchange="updDom('${cli.id}', 'montoVep', this.value)"></td></tr>
                     </table>
@@ -973,7 +1012,7 @@ function renderizarBloqueDomestica(cli, periodo) {
                 </div>
             </div>`;
     }
-    let totTrab = 0, totLiq = 0, diasAsistidos = 0;
+        let totTrab = 0, totLiq = 0, diasAsistidos = 0;
     const filasDias = (d.dias || []).map((dia, i) => {
         totTrab += Number(dia.trabajadas) || 0;
         totLiq += Number(dia.liquidadas) || 0;
@@ -989,9 +1028,10 @@ function renderizarBloqueDomestica(cli, periodo) {
     }).join('');
 
     const sueldo = totLiq * (Number(d.valorHoraPactado) || 0);
+    const antJornadas = sueldo * ((Number(d.antiguedadPctJornadas) || 0) / 100);
     const totalMicros = diasAsistidos * (Number(d.viajesPorDia) || 0);
     const importeMicro = totalMicros * (Number(d.valorBoleto) || 0);
-    const totalGeneral = sueldo + importeMicro + (Number(d.bonoJornadas) || 0);
+    const totalGeneral = sueldo + antJornadas + importeMicro + (Number(d.bonoJornadas) || 0) + (Number(d.sacJornadas) || 0);
 
     return `
         <div class="arca-card">
@@ -1018,18 +1058,22 @@ function renderizarBloqueDomestica(cli, periodo) {
                     <button class="btn btn-sm btn-outline" style="margin-top:8px;" onclick="agregarDiaDom('${cli.id}')">+ Agregar Jornada</button>
                 </div>
                 <table class="dom-table">
+                    <tr><th>% Aumento (s/ mes ant.)</th><td><input type="number" step="0.1" value="${d.aumentoPctJornadas || 0}" onchange="aplicarAumentoDomestica('${cli.id}', 'jornadas', this.value)"></td></tr>
                     <tr><th>Valor Hora Pactado ($)</th><td><input type="number" step="0.01" value="${d.valorHoraPactado}" onchange="updDom('${cli.id}', 'valorHoraPactado', this.value)"></td></tr>
+                    <tr><th>Antigüedad (%)</th><td><input type="number" step="0.5" value="${d.antiguedadPctJornadas || 0}" onchange="updDom('${cli.id}', 'antiguedadPctJornadas', this.value)"></td></tr>
                     <tr><th>Valor Boleto / Micro ($)</th><td><input type="number" step="0.01" value="${d.valorBoleto}" onchange="updDom('${cli.id}', 'valorBoleto', this.value)"></td></tr>
                     <tr><th>Viajes por día asistido</th><td><input type="number" step="1" value="${d.viajesPorDia}" onchange="updDom('${cli.id}', 'viajesPorDia', this.value)"></td></tr>
                     <tr><td>Sueldo (${totLiq} hs)</td><td style="text-align:right; font-weight:600;">${formatearMonedaDecimales(sueldo)}</td></tr>
+                    <tr><td>Antigüedad (${d.antiguedadPctJornadas || 0}%)</td><td style="text-align:right; font-weight:600;">${formatearMonedaDecimales(antJornadas)}</td></tr>
                     <tr><td>Viáticos (${totalMicros} viajes)</td><td style="text-align:right; font-weight:600;">${formatearMonedaDecimales(importeMicro)}</td></tr>
                     <tr><td>Bono ($)</td><td><input type="number" step="0.01" value="${d.bonoJornadas}" onchange="updDom('${cli.id}', 'bonoJornadas', this.value)"></td></tr>
+                    <tr><td>SAC ($)</td><td><input type="number" step="0.01" value="${d.sacJornadas || 0}" onchange="updDom('${cli.id}', 'sacJornadas', this.value)"></td></tr>
                     <tr><td>VEP / Cargas ($)</td><td><input type="number" step="0.01" value="${d.montoVepJornadas}" onchange="updDom('${cli.id}', 'montoVepJornadas', this.value)"></td></tr>
                 </table>
             </div>
             <div class="dom-total-box">
                 <div>
-                    <span style="font-size:12px; color:var(--muted); font-weight:700;">TOTAL A TRANSFERIR (SUELDO + VIÁTICOS + BONO)</span>
+                    <span style="font-size:12px; color:var(--muted); font-weight:700;">TOTAL A TRANSFERIR</span>
                     <div style="font-size:24px; font-weight:800; color:var(--primary);">${formatearMonedaDecimales(totalGeneral)}</div>
                 </div>
                 <div style="text-align:right;">
@@ -1039,6 +1083,8 @@ function renderizarBloqueDomestica(cli, periodo) {
             </div>
         </div>`;
 }
+
+
 // ==========================================
 // SINCRONIZACIÓN EN NUBE (GITHUB GIST PRIVADO)
 // ==========================================
