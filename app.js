@@ -571,10 +571,6 @@ function importarDatos(event) {
     reader.readAsText(file);
 }
 
-.mes-input-card label { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; color: #334155; margin-bottom: 6px; }
-.mes-input-card input {
-    width: 100%; padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; font-weight: 600; text-align: right;
-}
 // ==========================================
 // ESCALA MONOTRIBUTO Y FICHA DETALLADA (24 MESES)
 // ==========================================
