@@ -421,6 +421,7 @@ function abrirModalCliente() {
     document.getElementById('contenedorClaves').innerHTML = '';
     agregarFilaClave('ARCA');
     document.getElementById('modalCliente').classList.add('open');
+    toggleCategoriaMono();
 }
 
 function editarCliente(id) {
@@ -441,6 +442,8 @@ function editarCliente(id) {
 
     document.querySelectorAll('#modulosCheckboxes input').forEach(chk => {
         chk.checked = (cli.modulos || []).includes(chk.value);
+    toggleCategoriaMono();
+
     });
 
     const contClaves = document.getElementById('contenedorClaves');
@@ -787,7 +790,9 @@ function renderizarDetalleCliente() {
             </div>
         </div>
         ${bloqueArcaHTML}
-        <div class="arca-card">
+        ${renderizarBloqueDomestica(cli, periodoActivo)}
+
+        ${(cli.iva === 'Monotributo' || cli.iva === 'Responsable Inscripto') ? `<div class="arca-card">...</div>` : ''}
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
                 <h3 style="font-size:16px;">📊 Facturación Mensual (Últimos 24 Meses)</h3>
                 <small style="color:var(--muted);">Los cambios recalculan los topes y semestres al instante</small>
