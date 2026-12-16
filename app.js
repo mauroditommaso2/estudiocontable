@@ -1127,6 +1127,8 @@ function configurarGitHubSync() {
     mostrarToast('🔑 Configuración de Sync guardada en esta compu');
 }
 
+const GH_API_URL = 'https://' + 'https://github.com' + '/gists';
+
 async function guardarEnGitHub() {
     const token = localStorage.getItem(GH_TOKEN_KEY);
     if (!token) {
@@ -1149,20 +1151,23 @@ async function guardarEnGitHub() {
     };
 
     try {
-        const url = gistId ? `https://github.com{gistId}` : 'https://github.com';   
+        const url = gistId ? `${GH_API_URL}/${gistId}` : GH_API_URL;
         const method = gistId ? 'PATCH' : 'POST';
 
         const res = await fetch(url, {
             method,
             headers: {
-                'Authorization': `token ${token}`,
-                'Accept': 'application/vnd.github.v3+json',
+                'Authorization': `Bearer ${token}`,
+                'Accept': 'application/vnd.github+json',
                 'Content-Type': 'application/json'
             },
             body: JSON.stringify(payload)
         });
 
-        if (!res.ok) throw new Error('Error HTTP ' + res.status);
+        if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            throw new Error(errData.message || ('HTTP ' + res.status));
+        }
         const data = await res.json();
 
         if (!gistId && data.id) {
@@ -1173,7 +1178,7 @@ async function guardarEnGitHub() {
         }
     } catch (err) {
         console.error(err);
-        alert('❌ No se pudo grabar en GitHub. Revisá que tu Token tenga permiso "gist" y que el Gist ID sea correcto.');
+        alert('❌ Error de GitHub: ' + err.message);
     }
 }
 
@@ -1189,14 +1194,17 @@ async function cargarDesdeGitHub(manual = false) {
     if (manual) mostrarToast('🔄 Sincronizando desde GitHub...');
 
     try {
-        const res = await fetch(`https://github.com{gistId}?t=${Date.now()}`, {
+        const res = await fetch(`${GH_API_URL}/${gistId}?t=${Date.now()}`, {
             headers: {
-                'Authorization': `token ${token}`,
-                'Accept': 'application/vnd.github.v3+json'
+                'Authorization': `Bearer ${token}`,
+                'Accept': 'application/vnd.github+json'
             }
         });
 
-        if (!res.ok) throw new Error('Error HTTP ' + res.status);
+        if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            throw new Error(errData.message || ('HTTP ' + res.status));
+        }
         const data = await res.json();
         const contenido = data.files['estudio_db.json']?.content;
 
@@ -1211,8 +1219,6 @@ async function cargarDesdeGitHub(manual = false) {
         }
     } catch (err) {
         console.error(err);
-        if (manual) alert('❌ Error al leer desde GitHub. Verificá tu conexión o el Gist ID.');
+        if (manual) alert('❌ Error al leer de GitHub: ' + err.message);
     }
 }
-
-
