@@ -390,12 +390,29 @@ function abrirModalCobro(clienteId) {
     const periodo = getPeriodoActivo();
     const cli = db.clientes.find(c => c.id === clienteId);
     const cobro = db.periodos[periodo].clientes[clienteId].cobro;
+    const deudaAnt = calcularDeudaAnterior(cli, periodo);
 
     document.getElementById('modalCobroTitulo').textContent = `Cobro: ${cli.nombre}`;
     document.getElementById('cobroClienteId').value = clienteId;
     document.getElementById('cobroPactado').value = cobro.pactado;
     document.getElementById('cobroPagado').value = cobro.pagado;
     document.getElementById('cobroMedio').value = cobro.medio || 'Pendiente';
+
+    const boxInfo = document.getElementById('infoDeudaAnteriorModal');
+    const grupoAnt = document.getElementById('grupoPagoDeudaAnt');
+    const inputAnt = document.getElementById('cobroDeudaAnt');
+
+    if (deudaAnt > 0) {
+        boxInfo.style.display = 'block';
+        boxInfo.innerHTML = `⚠️ Tiene <strong>${formatearMoneda(deudaAnt)}</strong> de deuda anterior acumulada. Podés imputar un pago total o parcial abajo.`;
+        grupoAnt.style.display = 'flex';
+        inputAnt.value = 0;
+        inputAnt.max = deudaAnt;
+    } else {
+        boxInfo.style.display = 'none';
+        grupoAnt.style.display = 'none';
+        inputAnt.value = 0;
+    }
 
     document.getElementById('modalCobro').classList.add('open');
 }
@@ -404,6 +421,7 @@ function guardarCobro(e) {
     e.preventDefault();
     const periodo = getPeriodoActivo();
     const clienteId = document.getElementById('cobroClienteId').value;
+    const cli = db.clientes.find(c => c.id === clienteId);
 
     db.periodos[periodo].clientes[clienteId].cobro = {
         pactado: Number(document.getElementById('cobroPactado').value) || 0,
@@ -411,11 +429,36 @@ function guardarCobro(e) {
         medio: document.getElementById('cobroMedio').value
     };
 
+    // Imputar pago parcial o total sobre deuda anterior (primero deudaInicial, luego meses previos)
+    let abonoAnt = Number(document.getElementById('cobroDeudaAnt').value) || 0;
+    if (abonoAnt > 0 && cli) {
+        if ((Number(cli.deudaInicial) || 0) > 0) {
+            const desc = Math.min(cli.deudaInicial, abonoAnt);
+            cli.deudaInicial -= desc;
+            abonoAnt -= desc;
+        }
+        const inicio = cli.fechaInicio || periodo;
+        const mesesPrevios = Object.keys(db.periodos).filter(p => p >= inicio && p < periodo).sort();
+        for (const per of mesesPrevios) {
+            if (abonoAnt <= 0) break;
+            const reg = db.periodos[per]?.clientes[clienteId];
+            if (reg) {
+                const saldo = (Number(reg.cobro.pactado) || 0) - (Number(reg.cobro.pagado) || 0);
+                if (saldo > 0) {
+                    const desc = Math.min(saldo, abonoAnt);
+                    reg.cobro.pagado = (Number(reg.cobro.pagado) || 0) + desc;
+                    abonoAnt -= desc;
+                }
+            }
+        }
+    }
+
     guardarDatos();
     cerrarModal('modalCobro');
     renderizarTodo();
     mostrarToast('💰 Cobro actualizado');
 }
+
 
 function actualizarHonorariosMasivo() {
     const porc = prompt('Ingresá el porcentaje de aumento a aplicar sobre los honorarios del período activo y base (ej: 15):');
