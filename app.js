@@ -36,6 +36,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     asegurarPeriodo(inputPeriodo.value);
     renderizarTodo();
+    cargarDesdeGitHub(false);
+
 });
 
 function cargarDatos() {
@@ -1103,6 +1105,114 @@ function copiarResumenDomestica(clienteId) {
                 `👉 *VEP Cargas Sociales: ${formatearMonedaDecimales(d.montoVepJornadas)}*`;
     }
     copiarTexto(texto);
+}
+// ==========================================
+// SINCRONIZACIÓN EN NUBE (GITHUB GIST PRIVADO)
+// ==========================================
+const GH_TOKEN_KEY = 'estudio_gh_token';
+const GH_GIST_KEY = 'estudio_gh_gist_id';
+
+function configurarGitHubSync() {
+    const tokenActual = localStorage.getItem(GH_TOKEN_KEY) || '';
+    const gistActual = localStorage.getItem(GH_GIST_KEY) || '';
+
+    const nuevoToken = prompt('1) Pegá tu GitHub Token (ghp_...):', tokenActual);
+    if (nuevoToken === null) return;
+    localStorage.setItem(GH_TOKEN_KEY, nuevoToken.trim());
+
+    const nuevoGist = prompt('2) Pegá el Gist ID (si es tu primera compu dejalo vacío y se crea solo al apretar "Grabar"):', gistActual);
+    if (nuevoGist !== null) {
+        localStorage.setItem(GH_GIST_KEY, nuevoGist.trim());
+    }
+    mostrarToast('🔑 Configuración de Sync guardada en esta compu');
+}
+
+async function guardarEnGitHub() {
+    const token = localStorage.getItem(GH_TOKEN_KEY);
+    if (!token) {
+        alert('Primero configurá tu Token haciendo clic en "🔑 Sync".');
+        configurarGitHubSync();
+        return;
+    }
+
+    let gistId = localStorage.getItem(GH_GIST_KEY);
+    mostrarToast('⏳ Grabando en GitHub...');
+
+    const payload = {
+        description: 'Base de Datos Estudio Contable (Privado)',
+        public: false,
+        files: {
+            'estudio_db.json': {
+                content: JSON.stringify(db, null, 2)
+            }
+        }
+    };
+
+    try {
+        const url = gistId ? `https://github.com{gistId}` : 'https://github.com';
+        const method = gistId ? 'PATCH' : 'POST';
+
+        const res = await fetch(url, {
+            method,
+            headers: {
+                'Authorization': `token ${token}`,
+                'Accept': 'application/vnd.github.v3+json',
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify(payload)
+        });
+
+        if (!res.ok) throw new Error('Error HTTP ' + res.status);
+        const data = await res.json();
+
+        if (!gistId && data.id) {
+            localStorage.setItem(GH_GIST_KEY, data.id);
+            alert(`✅ ¡Base creada en GitHub!\n\nTu Gist ID es:\n${data.id}\n\nCopialo y pegalo en tu otra computadora junto con tu Token para vincularlas.`);
+        } else {
+            mostrarToast('☁️ ¡Grabado en la nube con éxito!');
+        }
+    } catch (err) {
+        console.error(err);
+        alert('❌ No se pudo grabar en GitHub. Revisá que tu Token tenga permiso "gist" y que el Gist ID sea correcto.');
+    }
+}
+
+async function cargarDesdeGitHub(manual = false) {
+    const token = localStorage.getItem(GH_TOKEN_KEY);
+    const gistId = localStorage.getItem(GH_GIST_KEY);
+
+    if (!token || !gistId) {
+        if (manual) alert('Para leer desde la nube necesitás cargar tu Token y tu Gist ID en "🔑 Sync".');
+        return;
+    }
+
+    if (manual) mostrarToast('🔄 Sincronizando desde GitHub...');
+
+    try {
+        const res = await fetch(`https://github.com{gistId}?t=${Date.now()}`, {
+            headers: {
+                'Authorization': `token ${token}`,
+                'Accept': 'application/vnd.github.v3+json'
+            }
+        });
+
+        if (!res.ok) throw new Error('Error HTTP ' + res.status);
+        const data = await res.json();
+        const contenido = data.files['estudio_db.json']?.content;
+
+        if (contenido) {
+            const parsed = JSON.parse(contenido);
+            if (parsed && Array.isArray(parsed.clientes) && parsed.periodos) {
+                db = parsed;
+                guardarDatos();
+                renderizarTodo();
+                if (manual) mostrarToast('✅ Datos actualizados desde la nube');
+            }
+        }
+    } catch (err) {
+        console.error(err);
+        if (manual) alert('❌ Error al leer desde GitHub. Verificá tu conexión o el Gist ID.');
+    }
 }
 
 
