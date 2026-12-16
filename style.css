@@ -213,3 +213,16 @@ body { background: var(--bg); color: var(--text); padding-bottom: 40px; }
 }
 .mes-input-card label { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; color: #334155; margin-bottom: 6px; }
 .mes-input-card input { width: 100%; padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; font-weight: 600; text-align: right; }
+
+/* MÓDULO EMPLEADA DOMÉSTICA */
+.dom-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px; }
+@media (max-width: 768px) { .dom-grid-2 { grid-template-columns: 1fr; } }
+.dom-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+.dom-table th, .dom-table td { padding: 8px 10px; border: 1px solid var(--border); text-align: left; }
+.dom-table th { background: #f1f5f9; font-weight: 600; color: #334155; }
+.dom-table input { width: 100%; padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 5px; font-size: 13px; text-align: right; }
+.dom-table input.txt-left { text-align: left; }
+.dom-total-box {
+    background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px;
+    padding: 14px 18px; display: flex; justify-content: space-between; align-items: center; margin-top: 14px;
+}
