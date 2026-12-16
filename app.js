@@ -821,3 +821,283 @@ function guardarEscalaMono(e) {
     renderizarDetalleCliente();
     mostrarToast('⚙️ Escala de Monotributo actualizada');
 }
+
+// ==========================================
+// MÓDULO LIQUIDACIÓN EMPLEADA DOMÉSTICA
+// ==========================================
+function toggleCategoriaMono() {
+    const iva = document.getElementById('cliIva').value;
+    const grupo = document.getElementById('grupoCategoriaMono');
+    if (grupo) {
+        grupo.style.display = (iva === 'Monotributo') ? 'flex' : 'none';
+    }
+}
+
+function getDatosDomestica(cli, periodo) {
+    if (!cli.domesticaData) cli.domesticaData = {};
+    if (!cli.domesticaData[periodo]) {
+        cli.domesticaData[periodo] = {
+            modo: 'estandar',
+            horas: 16,
+            valorHora: 4170.52,
+            antiguedadPct: 3,
+            bono: 0,
+            sac: 0,
+            viaticos: 0,
+            montoVep: 0,
+            valorHoraPactado: 8200,
+            valorBoleto: 1807.70,
+            viajesPorDia: 4,
+            bonoJornadas: 0,
+            montoVepJornadas: 0,
+            dias: [
+                { fecha: 'Semana 1', trabajadas: 0, liquidadas: 0, asistio: true },
+                { fecha: 'Semana 2', trabajadas: 0, liquidadas: 0, asistio: true },
+                { fecha: 'Semana 3', trabajadas: 0, liquidadas: 0, asistio: true },
+                { fecha: 'Semana 4', trabajadas: 0, liquidadas: 0, asistio: true }
+            ]
+        };
+    }
+    return cli.domesticaData[periodo];
+}
+
+function renderizarBloqueDomestica(cli, periodo) {
+    if (!(cli.modulos || []).includes('domestica')) return '';
+    const d = getDatosDomestica(cli, periodo);
+
+    if (d.modo === 'estandar') {
+        const basico = (Number(d.horas) || 0) * (Number(d.valorHora) || 0);
+        const antiguedad = basico * ((Number(d.antiguedadPct) || 0) / 100);
+        const total = basico + antiguedad + (Number(d.bono) || 0) + (Number(d.sac) || 0) + (Number(d.viaticos) || 0);
+
+        return `
+            <div class="arca-card">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+                    <div>
+                        <h3 style="font-size:16px;">🏠 Liquidación Empleada Doméstica (${formatearMesCorto(periodo)})</h3>
+                        <small class="card-meta">Modalidad: Por Hora / Escala con Antigüedad</small>
+                    </div>
+                    <div style="display:flex; gap:8px;">
+                        <button class="btn btn-sm btn-outline" onclick="copiarMesAnteriorDomestica('${cli.id}')">📋 Copiar mes anterior</button>
+                        <select onchange="cambiarModoDomestica('${cli.id}', this.value)" style="padding:6px 10px; border-radius:6px; border:1px solid var(--border); font-size:12px; font-weight:600;">
+                            <option value="estandar" selected>Modo: Estándar / Escala</option>
+                            <option value="jornadas">Modo: Jornadas + Viáticos</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="dom-grid-2">
+                    <table class="dom-table">
+                        <tr><th>Horas Trabajadas</th><td><input type="number" step="0.5" value="${d.horas}" onchange="updDom('${cli.id}', 'horas', this.value)"></td></tr>
+                        <tr><th>Valor Hora ($)</th><td><input type="number" step="0.01" value="${d.valorHora}" onchange="updDom('${cli.id}', 'valorHora', this.value)"></td></tr>
+                        <tr><th>Antigüedad (%)</th><td><input type="number" step="0.5" value="${d.antiguedadPct}" onchange="updDom('${cli.id}', 'antiguedadPct', this.value)"></td></tr>
+                        <tr><th>Monto VEP / Cargas ($)</th><td><input type="number" step="0.01" value="${d.montoVep}" onchange="updDom('${cli.id}', 'montoVep', this.value)"></td></tr>
+                    </table>
+                    <table class="dom-table">
+                        <tr><td>Básico (${d.horas} hs)</td><td style="text-align:right; font-weight:600;">${formatearMonedaDecimales(basico)}</td></tr>
+                        <tr><td>Antigüedad (${d.antiguedadPct}%)</td><td style="text-align:right; font-weight:600;">${formatearMonedaDecimales(antiguedad)}</td></tr>
+                        <tr><td>Bono ($)</td><td><input type="number" step="0.01" value="${d.bono}" onchange="updDom('${cli.id}', 'bono', this.value)"></td></tr>
+                        <tr><td>SAC ($)</td><td><input type="number" step="0.01" value="${d.sac}" onchange="updDom('${cli.id}', 'sac', this.value)"></td></tr>
+                        <tr><td>Viáticos ($)</td><td><input type="number" step="0.01" value="${d.viaticos}" onchange="updDom('${cli.id}', 'viaticos', this.value)"></td></tr>
+                    </table>
+                </div>
+                <div class="dom-total-box">
+                    <div>
+                        <span style="font-size:12px; color:var(--muted); font-weight:700;">TOTAL RECIBO A PAGAR</span>
+                        <div style="font-size:24px; font-weight:800; color:var(--primary);">${formatearMonedaDecimales(total)}</div>
+                    </div>
+                    <div style="text-align:right;">
+                        <span style="font-size:12px; color:var(--muted);">VEP Cargas: <strong>${formatearMonedaDecimales(d.montoVep)}</strong></span><br>
+                        <button class="btn btn-sm btn-primary" style="margin-top:6px;" onclick="copiarResumenDomestica('${cli.id}')">📋 Copiar Resumen WhatsApp</button>
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+    // MODO JORNADAS + VIÁTICOS POR DÍA ASISTIDO
+    let totTrab = 0, totLiq = 0, diasAsistidos = 0;
+    const filasDias = (d.dias || []).map((dia, i) => {
+        totTrab += Number(dia.trabajadas) || 0;
+        totLiq += Number(dia.liquidadas) || 0;
+        if (dia.asistio) diasAsistidos++;
+        return `
+            <tr>
+                <td><input type="text" class="txt-left" value="${dia.fecha}" onchange="updDomDia('${cli.id}', ${i}, 'fecha', this.value)"></td>
+                <td><input type="number" step="0.5" value="${dia.trabajadas}" onchange="updDomDia('${cli.id}', ${i}, 'trabajadas', this.value)"></td>
+                <td><input type="number" step="0.5" value="${dia.liquidadas}" onchange="updDomDia('${cli.id}', ${i}, 'liquidadas', this.value)"></td>
+                <td style="text-align:center;">
+                    <input type="checkbox" ${dia.asistio ? 'checked' : ''} onchange="updDomDia('${cli.id}', ${i}, 'asistio', this.checked)" style="width:auto;">
+                </td>
+                <td style="text-align:center;">
+                    <button class="btn-danger-ghost" onclick="eliminarDiaDom('${cli.id}', ${i})">&times;</button>
+                </td>
+            </tr>
+        `;
+    }).join('');
+
+    const sueldo = totLiq * (Number(d.valorHoraPactado) || 0);
+    const totalMicros = diasAsistidos * (Number(d.viajesPorDia) || 0);
+    const importeMicro = totalMicros * (Number(d.valorBoleto) || 0);
+    const totalGeneral = sueldo + importeMicro + (Number(d.bonoJornadas) || 0);
+
+    return `
+        <div class="arca-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+                <div>
+                    <h3 style="font-size:16px;">🏠 Liquidación Empleada Doméstica (${formatearMesCorto(periodo)})</h3>
+                    <small class="card-meta">Modalidad: Control de Jornadas + Viáticos / Boleto</small>
+                </div>
+                <div style="display:flex; gap:8px;">
+                    <button class="btn btn-sm btn-outline" onclick="copiarMesAnteriorDomestica('${cli.id}')">📋 Copiar mes anterior</button>
+                    <select onchange="cambiarModoDomestica('${cli.id}', this.value)" style="padding:6px 10px; border-radius:6px; border:1px solid var(--border); font-size:12px; font-weight:600;">
+                        <option value="estandar">Modo: Estándar / Escala</option>
+                        <option value="jornadas" selected>Modo: Jornadas + Viáticos</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="dom-grid-2">
+                <div>
+                    <table class="dom-table">
+                        <thead>
+                            <tr>
+                                <th>Día / Fecha</th>
+                                <th style="width:85px;">Trabajadas</th>
+                                <th style="width:85px;">Liquidadas</th>
+                                <th style="width:65px;">Asistió</th>
+                                <th style="width:35px;"></th>
+                            </tr>
+                        </thead>
+                        <tbody>${filasDias}</tbody>
+                        <tfoot>
+                            <tr style="background:#f8fafc; font-weight:700;">
+                                <td>TOTAL HORAS</td>
+                                <td style="text-align:right;">${totTrab}</td>
+                                <td style="text-align:right;">${totLiq}</td>
+                                <td style="text-align:center;">${diasAsistidos} d</td>
+                                <td></td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                    <button class="btn btn-sm btn-outline" style="margin-top:8px;" onclick="agregarDiaDom('${cli.id}')">+ Agregar Jornada</button>
+                </div>
+
+                <table class="dom-table">
+                    <tr><th>Valor Hora Pactado ($)</th><td><input type="number" step="0.01" value="${d.valorHoraPactado}" onchange="updDom('${cli.id}', 'valorHoraPactado', this.value)"></td></tr>
+                    <tr><th>Valor Boleto / Micro ($)</th><td><input type="number" step="0.01" value="${d.valorBoleto}" onchange="updDom('${cli.id}', 'valorBoleto', this.value)"></td></tr>
+                    <tr><th>Viajes por día asistido</th><td><input type="number" step="1" value="${d.viajesPorDia}" onchange="updDom('${cli.id}', 'viajesPorDia', this.value)"></td></tr>
+                    <tr><td>Sueldo (${totLiq} hs)</td><td style="text-align:right; font-weight:600;">${formatearMonedaDecimales(sueldo)}</td></tr>
+                    <tr><td>Viáticos (${totalMicros} viajes)</td><td style="text-align:right; font-weight:600;">${formatearMonedaDecimales(importeMicro)}</td></tr>
+                    <tr><td>Bono ($)</td><td><input type="number" step="0.01" value="${d.bonoJornadas}" onchange="updDom('${cli.id}', 'bonoJornadas', this.value)"></td></tr>
+                    <tr><td>VEP / Cargas ($)</td><td><input type="number" step="0.01" value="${d.montoVepJornadas}" onchange="updDom('${cli.id}', 'montoVepJornadas', this.value)"></td></tr>
+                </table>
+            </div>
+
+            <div class="dom-total-box">
+                <div>
+                    <span style="font-size:12px; color:var(--muted); font-weight:700;">TOTAL A TRANSFERIR (SUELDO + VIÁTICOS + BONO)</span>
+                    <div style="font-size:24px; font-weight:800; color:var(--primary);">${formatearMonedaDecimales(totalGeneral)}</div>
+                </div>
+                <div style="text-align:right;">
+                    <span style="font-size:12px; color:var(--muted);">VEP Cargas: <strong>${formatearMonedaDecimales(d.montoVepJornadas)}</strong></span><br>
+                    <button class="btn btn-sm btn-primary" style="margin-top:6px;" onclick="copiarResumenDomestica('${cli.id}')">📋 Copiar Resumen WhatsApp</button>
+                </div>
+            </div>
+        </div>
+    `;
+}
+function cambiarModoDomestica(clienteId, modo) {
+    const cli = db.clientes.find(c => c.id === clienteId);
+    const d = getDatosDomestica(cli, getPeriodoActivo());
+    d.modo = modo;
+    guardarDatos();
+    renderizarDetalleCliente();
+}
+
+function updDom(clienteId, campo, valor) {
+    const cli = db.clientes.find(c => c.id === clienteId);
+    const d = getDatosDomestica(cli, getPeriodoActivo());
+    d[campo] = parseFloat(valor) || 0;
+    guardarDatos();
+    renderizarDetalleCliente();
+}
+
+function updDomDia(clienteId, idx, campo, valor) {
+    const cli = db.clientes.find(c => c.id === clienteId);
+    const d = getDatosDomestica(cli, getPeriodoActivo());
+    d.dias[idx][campo] = (campo === 'fecha' || campo === 'asistio') ? valor : (parseFloat(valor) || 0);
+    guardarDatos();
+    renderizarDetalleCliente();
+}
+
+function agregarDiaDom(clienteId) {
+    const cli = db.clientes.find(c => c.id === clienteId);
+    const d = getDatosDomestica(cli, getPeriodoActivo());
+    d.dias.push({ fecha: 'Día ' + (d.dias.length + 1), trabajadas: 0, liquidadas: 0, asistio: true });
+    guardarDatos();
+    renderizarDetalleCliente();
+}
+
+function eliminarDiaDom(clienteId, idx) {
+    const cli = db.clientes.find(c => c.id === clienteId);
+    const d = getDatosDomestica(cli, getPeriodoActivo());
+    d.dias.splice(idx, 1);
+    guardarDatos();
+    renderizarDetalleCliente();
+}
+
+function copiarMesAnteriorDomestica(clienteId) {
+    const cli = db.clientes.find(c => c.id === clienteId);
+    const periodo = getPeriodoActivo();
+    const [anioStr, mesStr] = periodo.split('-');
+    let anio = parseInt(anioStr, 10);
+    let mes = parseInt(mesStr, 10) - 1;
+    if (mes === 0) { mes = 12; anio--; }
+    const mesAnt = `${anio}-${String(mes).padStart(2, '0')}`;
+
+    if (!cli.domesticaData || !cli.domesticaData[mesAnt]) {
+        alert('No hay datos cargados en el mes anterior (' + formatearMesCorto(mesAnt) + ') para copiar.');
+        return;
+    }
+    cli.domesticaData[periodo] = JSON.parse(JSON.stringify(cli.domesticaData[mesAnt]));
+    guardarDatos();
+    renderizarDetalleCliente();
+    mostrarToast('📋 Datos copiados de ' + formatearMesCorto(mesAnt));
+}
+
+function copiarResumenDomestica(clienteId) {
+    const cli = db.clientes.find(c => c.id === clienteId);
+    const periodo = getPeriodoActivo();
+    const d = getDatosDomestica(cli, periodo);
+    let texto = '';
+
+    if (d.modo === 'estandar') {
+        const basico = (Number(d.horas) || 0) * (Number(d.valorHora) || 0);
+        const ant = basico * ((Number(d.antiguedadPct) || 0) / 100);
+        const total = basico + ant + (Number(d.bono) || 0) + (Number(d.sac) || 0) + (Number(d.viaticos) || 0);
+        texto = `Hola! Te paso la liquidación de Empleada Doméstica (${formatearMesCorto(periodo)}):\n` +
+                `• Horas: ${d.horas} hs ($${d.valorHora})\n` +
+                `• Básico: ${formatearMonedaDecimales(basico)}\n` +
+                `• Antigüedad (${d.antiguedadPct}%): ${formatearMonedaDecimales(ant)}\n` +
+                (Number(d.bono) ? `• Bono: ${formatearMonedaDecimales(d.bono)}\n` : '') +
+                (Number(d.sac) ? `• SAC: ${formatearMonedaDecimales(d.sac)}\n` : '') +
+                (Number(d.viaticos) ? `• Viáticos: ${formatearMonedaDecimales(d.viaticos)}\n` : '') +
+                `👉 *Total Recibo: ${formatearMonedaDecimales(total)}*\n` +
+                `👉 *VEP Cargas Sociales: ${formatearMonedaDecimales(d.montoVep)}*`;
+    } else {
+        const totLiq = (d.dias || []).reduce((a, b) => a + (Number(b.liquidadas) || 0), 0);
+        const diasAsist = (d.dias || []).filter(x => x.asistio).length;
+        const sueldo = totLiq * (Number(d.valorHoraPactado) || 0);
+        const viajes = diasAsist * (Number(d.viajesPorDia) || 0);
+        const viaticos = viajes * (Number(d.valorBoleto) || 0);
+        const total = sueldo + viaticos + (Number(d.bonoJornadas) || 0);
+        texto = `Hola! Te paso el detalle de Empleada Doméstica (${formatearMesCorto(periodo)}):\n` +
+                `• Horas liquidadas: ${totLiq} hs (${formatearMonedaDecimales(sueldo)})\n` +
+                `• Viáticos (${viajes} viajes): ${formatearMonedaDecimales(viaticos)}\n` +
+                (Number(d.bonoJornadas) ? `• Bono: ${formatearMonedaDecimales(d.bonoJornadas)}\n` : '') +
+                `👉 *Total a transferir: ${formatearMonedaDecimales(total)}*\n` +
+                `👉 *VEP Cargas Sociales: ${formatearMonedaDecimales(d.montoVepJornadas)}*`;
+    }
+    copiarTexto(texto);
+}
+
+
