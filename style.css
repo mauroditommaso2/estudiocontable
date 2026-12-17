@@ -226,3 +226,18 @@ body { background: var(--bg); color: var(--text); padding-bottom: 40px; }
     background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px;
     padding: 14px 18px; display: flex; justify-content: space-between; align-items: center; margin-top: 14px;
 }
+/* PAPELES DE TRABAJO IVA E IIBB */
+.tax-grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-bottom: 16px; }
+.tax-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.tax-table th, .tax-table td { padding: 6px 8px; border: 1px solid var(--border); }
+.tax-table th { background: #f1f5f9; font-weight: 700; color: #334155; text-align: left; }
+.tax-table td.num, .tax-table th.num { text-align: right; }
+.tax-table input {
+    width: 100%; padding: 4px 6px; border: 1px solid #cbd5e1; border-radius: 4px;
+    font-size: 12px; text-align: right; font-weight: 600; background: #eff6ff;
+}
+.tax-table input.txt-left { text-align: left; background: white; }
+.tax-row-total { background: #f8fafc; font-weight: 700; }
+.tax-row-highlight { background: #eff6ff; font-weight: 700; color: var(--primary); }
+.tax-row-danger { background: #fee2e2; font-weight: 700; color: var(--danger); }
+.tax-row-success { background: #dcfce7; font-weight: 700; color: var(--success); }
