@@ -690,7 +690,8 @@ function renderizarDetalleCliente() {
     }
 
     if (!cli.facturacionMensual) cli.facturacionMensual = {};
-    const periodoActivo = getPeriodoActivo();
+    const periodoGestion = getPeriodoActivo();
+    const periodoActivo = getPeriodoLiquidado(); // Mes cerrado que se liquida (ej. Nov si estás en Dic)
     const lista24 = generarUltimos24Meses(periodoActivo);
     const ultimos12 = lista24.slice(12);
     const anteriores12 = lista24.slice(0, 12);
@@ -814,11 +815,15 @@ function renderizarDetalleCliente() {
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
                 <div>
                     <h2 style="font-size:20px;">${cli.nombre}</h2>
-                    <div class="card-meta">CUIT: ${cli.cuit} • ${cli.iva}${cli.iva === 'Monotributo' ? ' • Categoría ' + catActual : ''}</div>
+                    <div class="card-meta">
+                        CUIT: ${cli.cuit} • ${cli.iva}${cli.iva === 'Monotributo' ? ' • Categoría ' + catActual : ''}
+                        • <span class="badge badge-mono">Liquidando: ${formatearMesCorto(periodoActivo)} (Gestión ${formatearMesCorto(periodoGestion)})</span>
+                    </div>
                 </div>
                 <button class="btn btn-sm btn-outline" onclick="editarCliente('${cli.id}')">✏️ Editar Ficha / Obligaciones</button>
             </div>
         </div>
+
         ${bloqueRIHTML}
         ${bloqueMonoCMHTML}
         ${bloqueArcaHTML}
@@ -888,21 +893,21 @@ function aplicarAumentoDomestica(clienteId, modo, pctValor) {
 
 function cambiarModoDomestica(clienteId, modo) {
     const cli = db.clientes.find(c => c.id === clienteId);
-    getDatosDomestica(cli, getPeriodoActivo()).modo = modo;
+    getDatosDomestica(cli, getPeriodoLiquidado()).modo = modo;
     guardarDatos();
     renderizarDetalleCliente();
 }
 
 function updDom(clienteId, campo, valor) {
     const cli = db.clientes.find(c => c.id === clienteId);
-    getDatosDomestica(cli, getPeriodoActivo())[campo] = parseFloat(valor) || 0;
+    getDatosDomestica(cli, getPeriodoLiquidado())[campo] = parseFloat(valor) || 0;
     guardarDatos();
     renderizarDetalleCliente();
 }
 
 function updDomDia(clienteId, idx, campo, valor) {
     const cli = db.clientes.find(c => c.id === clienteId);
-    const d = getDatosDomestica(cli, getPeriodoActivo());
+    const d = getDatosDomestica(cli, getPeriodoLiquidado());
     d.dias[idx][campo] = (campo === 'fecha' || campo === 'asistio') ? valor : (parseFloat(valor) || 0);
     guardarDatos();
     renderizarDetalleCliente();
@@ -910,7 +915,7 @@ function updDomDia(clienteId, idx, campo, valor) {
 
 function agregarDiaDom(clienteId) {
     const cli = db.clientes.find(c => c.id === clienteId);
-    const d = getDatosDomestica(cli, getPeriodoActivo());
+    const d = getDatosDomestica(cli, getPeriodoLiquidado());
     d.dias.push({ fecha: 'Día ' + (d.dias.length + 1), trabajadas: 0, liquidadas: 0, asistio: true });
     guardarDatos();
     renderizarDetalleCliente();
@@ -918,7 +923,7 @@ function agregarDiaDom(clienteId) {
 
 function eliminarDiaDom(clienteId, idx) {
     const cli = db.clientes.find(c => c.id === clienteId);
-    getDatosDomestica(cli, getPeriodoActivo()).dias.splice(idx, 1);
+    getDatosDomestica(cli, getPeriodoLiquidado()).dias.splice(idx, 1);
     guardarDatos();
     renderizarDetalleCliente();
 }
@@ -1224,6 +1229,11 @@ function getPeriodoAnterior(periodo) {
     return `${anio}-${String(mes).padStart(2, '0')}`;
 }
 
+function getPeriodoLiquidado() {
+    return getPeriodoAnterior(getPeriodoActivo());
+}
+
+
 function getDatosRI(cli, periodo) {
     if (!cli.riData) cli.riData = {};
     if (!cli.riData[periodo]) {
@@ -1345,7 +1355,7 @@ function calcularFilaCM(item, totalNeto) {
 
 function updRI(clienteId, campo, valor) {
     const cli = db.clientes.find(c => c.id === clienteId);
-    const periodo = getPeriodoActivo();
+    const periodo = getPeriodoLiquidado();
     const d = getDatosRI(cli, periodo);
     d[campo] = parseFloat(valor) || 0;
 
@@ -1432,8 +1442,11 @@ function renderizarBloqueRI(cli, periodo) {
         </div>
     `;
 
-    return ivaHTML + renderizarSubBloqueIIBB_RI(cli, periodo, d, c.totalNetoVentas, tieneLocal, tieneCM);
+    return ivaHTML +
+           renderizarSubBloqueIIBB_RI(cli, periodo, d, c.totalNetoVentas, tieneLocal, tieneCM) +
+           renderizarResumenAnualRI(cli, periodo);
 }
+
 function renderizarSubBloqueIIBB_RI(cli, periodo, d, totalNetoVentas, tieneLocal, tieneCM) {
     let html = '';
 
@@ -1551,19 +1564,19 @@ function renderizarSubBloqueIIBB_RI(cli, periodo, d, totalNetoVentas, tieneLocal
 }
 // Acciones IIBB Local RI
 function updIibbLoc(clienteId, idx, campo, val) {
-    const d = getDatosRI(db.clientes.find(c => c.id === clienteId), getPeriodoActivo());
+    const d = getDatosRI(db.clientes.find(c => c.id === clienteId), getPeriodoLiquidado());
     d.iibbLocal[idx][campo] = campo === 'actividad' ? val : (parseFloat(val) || 0);
     guardarDatos();
     renderizarDetalleCliente();
 }
 function addIibbLoc(clienteId) {
-    const d = getDatosRI(db.clientes.find(c => c.id === clienteId), getPeriodoActivo());
+    const d = getDatosRI(db.clientes.find(c => c.id === clienteId), getPeriodoLiquidado());
     d.iibbLocal.push({ actividad: 'Nueva Act.', monto: 0, alicuota: 3.5, saldoFavorAnt: 0, retenciones: 0, percepciones: 0, bancarias: 0 });
     guardarDatos();
     renderizarDetalleCliente();
 }
 function delIibbLoc(clienteId, idx) {
-    const d = getDatosRI(db.clientes.find(c => c.id === clienteId), getPeriodoActivo());
+    const d = getDatosRI(db.clientes.find(c => c.id === clienteId), getPeriodoLiquidado());
     d.iibbLocal.splice(idx, 1);
     guardarDatos();
     renderizarDetalleCliente();
@@ -1571,19 +1584,19 @@ function delIibbLoc(clienteId, idx) {
 
 // Acciones Convenio Multilateral RI
 function updCM_RI(clienteId, idx, campo, val) {
-    const d = getDatosRI(db.clientes.find(c => c.id === clienteId), getPeriodoActivo());
+    const d = getDatosRI(db.clientes.find(c => c.id === clienteId), getPeriodoLiquidado());
     d.cmJuris[idx][campo] = campo === 'jurisdiccion' ? val : (parseFloat(val) || 0);
     guardarDatos();
     renderizarDetalleCliente();
 }
 function addCM_RI(clienteId) {
-    const d = getDatosRI(db.clientes.find(c => c.id === clienteId), getPeriodoActivo());
+    const d = getDatosRI(db.clientes.find(c => c.id === clienteId), getPeriodoLiquidado());
     d.cmJuris.push({ jurisdiccion: 'Nueva Jurisd.', coeficiente: 0, alicuota: 3.5, saldoFavorAnt: 0, deducciones: 0 });
     guardarDatos();
     renderizarDetalleCliente();
 }
 function delCM_RI(clienteId, idx) {
-    const d = getDatosRI(db.clientes.find(c => c.id === clienteId), getPeriodoActivo());
+    const d = getDatosRI(db.clientes.find(c => c.id === clienteId), getPeriodoLiquidado());
     d.cmJuris.splice(idx, 1);
     guardarDatos();
     renderizarDetalleCliente();
@@ -1620,7 +1633,7 @@ function getDatosMonoCM(cli, periodo) {
 
 function updMonoCM_Total(clienteId, valor) {
     const cli = db.clientes.find(c => c.id === clienteId);
-    const periodo = getPeriodoActivo();
+    const periodo = getPeriodoLiquidado();
     const d = getDatosMonoCM(cli, periodo);
     const monto = parseFloat(valor) || 0;
 
@@ -1635,7 +1648,7 @@ function updMonoCM_Total(clienteId, valor) {
 
 function updMonoCM_Fila(clienteId, idx, campo, val) {
     const cli = db.clientes.find(c => c.id === clienteId);
-    const d = getDatosMonoCM(cli, getPeriodoActivo());
+    const d = getDatosMonoCM(cli, getPeriodoLiquidado());
     d.juris[idx][campo] = campo === 'jurisdiccion' ? val : (parseFloat(val) || 0);
     guardarDatos();
     renderizarDetalleCliente();
@@ -1643,7 +1656,7 @@ function updMonoCM_Fila(clienteId, idx, campo, val) {
 
 function addMonoCM_Fila(clienteId) {
     const cli = db.clientes.find(c => c.id === clienteId);
-    const d = getDatosMonoCM(cli, getPeriodoActivo());
+    const d = getDatosMonoCM(cli, getPeriodoLiquidado());
     d.juris.push({ jurisdiccion: 'Nueva Jurisd.', coeficiente: 0, alicuota: 3.5, saldoFavorAnt: 0, deducciones: 0 });
     guardarDatos();
     renderizarDetalleCliente();
@@ -1651,7 +1664,7 @@ function addMonoCM_Fila(clienteId) {
 
 function delMonoCM_Fila(clienteId, idx) {
     const cli = db.clientes.find(c => c.id === clienteId);
-    const d = getDatosMonoCM(cli, getPeriodoActivo());
+    const d = getDatosMonoCM(cli, getPeriodoLiquidado());
     d.juris.splice(idx, 1);
     guardarDatos();
     renderizarDetalleCliente();
@@ -1719,4 +1732,130 @@ function renderizarBloqueMonoCM(cli, periodo) {
                 </table>
             </div>
         </div>`;
+}
+// ==========================================
+// RESUMEN ANUAL RI (PROYECCIÓN GANANCIAS NOV / DIC)
+// ==========================================
+function updComprasNoComputablesRI(clienteId, anio, valor) {
+    const cli = db.clientes.find(c => c.id === clienteId);
+    if (!cli) return;
+    if (!cli.comprasNoComputables) cli.comprasNoComputables = {};
+    cli.comprasNoComputables[anio] = parseFloat(valor) || 0;
+    guardarDatos();
+    renderizarDetalleCliente();
+}
+
+function renderizarResumenAnualRI(cli, periodo) {
+    const [anio, mes] = periodo.split('-');
+    // Mostrar únicamente cuando el período liquidado es Noviembre ('11') o Diciembre ('12')
+    if (mes !== '11' && mes !== '12') return '';
+
+    const mesLimite = parseInt(mes, 10);
+    let ingNeto = 0, ingIva = 0, ingTotal = 0;
+    let cmpNeto = 0, cmpIva = 0, cmpTotal = 0;
+    let iibbPagadosAnio = 0;
+
+    for (let m = 1; m <= mesLimite; m++) {
+        const ym = `${anio}-${String(m).padStart(2, '0')}`;
+        const dMes = cli.riData?.[ym];
+        if (!dMes) continue;
+
+        const c = calcularLiquidacionIVA(dMes);
+        ingNeto += c.totalNetoVentas;
+        ingIva += c.debitoFiscal;
+        ingTotal += c.totalVentas;
+
+        cmpNeto += c.totalNetoCompras;
+        cmpIva += c.creditoFiscal;
+        cmpTotal += c.totalCompras;
+
+        if ((cli.modulos || []).includes('iibb_local')) {
+            (dMes.iibbLocal || []).forEach(item => {
+                iibbPagadosAnio += calcularFilaIibbLocal(item).aPagar;
+            });
+        }
+        if ((cli.modulos || []).includes('cm')) {
+            (dMes.cmJuris || []).forEach(j => {
+                iibbPagadosAnio += calcularFilaCM(j, c.totalNetoVentas).aPagar;
+            });
+        }
+    }
+
+    const noComputables = Number(cli.comprasNoComputables?.[anio]) || 0;
+    const cmpNetoDeducible = cmpNeto - noComputables;
+    const resultadoAntesGanancias = ingNeto - cmpNetoDeducible - iibbPagadosAnio;
+
+    return `
+        <div class="arca-card" style="border-top: 4px solid var(--primary);">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+                <div>
+                    <h3 style="font-size:16px;">📈 Resumen Anual ${anio} — Proyección Ganancias (Acumulado Ene - ${formatearMesCorto(periodo)})</h3>
+                    <small class="card-meta">Suma automática de los meses cargados en ${anio}</small>
+                </div>
+                <div style="display:flex; align-items:center; gap:8px; background:#fef3c7; padding:6px 12px; border-radius:8px;">
+                    <label style="font-size:12px; font-weight:700; color:#92400e;">Compras no tenidas en cuenta ($):</label>
+                    <input type="number" step="0.01" value="${noComputables || ''}" placeholder="0,00"
+                        onchange="updComprasNoComputablesRI('${cli.id}', '${anio}', this.value)"
+                        style="width:140px; padding:5px 8px; border:1px solid #f59e0b; border-radius:6px; text-align:right; font-weight:700;">
+                </div>
+            </div>
+
+            <div class="dom-grid-2">
+                <table class="tax-table">
+                    <thead>
+                        <tr><th>Concepto</th><th class="num">Neto / Base</th><th class="num">IVA</th><th class="num">Total</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td><strong>Ingresos Acumulados</strong></td>
+                            <td class="num">${formatearMonedaDecimales(ingNeto)}</td>
+                            <td class="num">${formatearMonedaDecimales(ingIva)}</td>
+                            <td class="num"><strong>${formatearMonedaDecimales(ingTotal)}</strong></td>
+                        </tr>
+                        <tr>
+                            <td><strong>Compras (Neto + No Gr. + Ex.)</strong></td>
+                            <td class="num">${formatearMonedaDecimales(cmpNeto)}</td>
+                            <td class="num">${formatearMonedaDecimales(cmpIva)}</td>
+                            <td class="num">${formatearMonedaDecimales(cmpTotal)}</td>
+                        </tr>
+                        ${noComputables > 0 ? `
+                        <tr>
+                            <td style="color:var(--warning);">(-) Compras no tenidas en cuenta</td>
+                            <td class="num" style="color:var(--warning);">-${formatearMonedaDecimales(noComputables)}</td>
+                            <td class="num">-</td>
+                            <td class="num">-</td>
+                        </tr>
+                        <tr class="tax-row-total">
+                            <td>Compras Netas Computables</td>
+                            <td class="num">${formatearMonedaDecimales(cmpNetoDeducible)}</td>
+                            <td class="num">${formatearMonedaDecimales(cmpIva)}</td>
+                            <td class="num">${formatearMonedaDecimales(cmpTotal - noComputables)}</td>
+                        </tr>` : ''}
+                    </tbody>
+                </table>
+
+                <table class="tax-table">
+                    <thead><tr><th colspan="2">Indicadores Clave para Ganancias</th></tr></thead>
+                    <tbody>
+                        <tr>
+                            <td>Ingresos Netos Acumulados</td>
+                            <td class="num">${formatearMonedaDecimales(ingNeto)}</td>
+                        </tr>
+                        <tr>
+                            <td>(-) Compras Netas Computables</td>
+                            <td class="num">-${formatearMonedaDecimales(cmpNetoDeducible)}</td>
+                        </tr>
+                        <tr>
+                            <td>(-) Ingresos Brutos Pagados (${anio})</td>
+                            <td class="num">-${formatearMonedaDecimales(iibbPagadosAnio)}</td>
+                        </tr>
+                        <tr class="${resultadoAntesGanancias > 0 ? 'tax-row-highlight' : 'tax-row-success'}">
+                            <td><strong>Diferencia Bruta (Ventas - Compras - IIBB)</strong></td>
+                            <td class="num"><strong>${formatearMonedaDecimales(resultadoAntesGanancias)}</strong></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    `;
 }
