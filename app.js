@@ -826,6 +826,7 @@ function renderizarDetalleCliente() {
 
         ${bloqueRIHTML}
         ${bloqueMonoCMHTML}
+        ${renderizarBloqueAPR(cli, periodoActivo)}
         ${bloqueArcaHTML}
         ${renderizarBloqueDomestica(cli, periodoActivo)}
         ${bloque24MesesHTML}
@@ -1858,4 +1859,132 @@ function renderizarResumenAnualRI(cli, periodo) {
             </div>
         </div>
     `;
+}
+// ==========================================
+// MÓDULO TASA MUNICIPAL / APR (LA PLATA)
+// ==========================================
+function getDatosAPR(cli, periodo) {
+    if (!cli.aprData) cli.aprData = {};
+    if (!cli.aprData[periodo]) {
+        const mesAnt = getPeriodoAnterior(periodo);
+        const ant = cli.aprData[mesAnt];
+        cli.aprData[periodo] = {
+            tipo: ant?.tipo || 'monotasa', // 'monotasa' | 'ddjj'
+            baseImponible: null, // null = toma automático de IVA o Monotributo
+            alicuotaPct: ant?.alicuotaPct ?? 0.6, // Ej: 0.6% (6 por mil)
+            minimoObligatorio: ant?.minimoObligatorio ?? 0,
+            publicidadPropaganda: ant?.publicidadPropaganda ?? 0,
+            retencionesApr: 0,
+            saldoFavorAnt: ant ? calcularAPR(cli, mesAnt, ant).nuevoSaldoFavor : 0
+        };
+    }
+    return cli.aprData[periodo];
+}
+
+function getBaseAutomaticaAPR(cli, periodo) {
+    if (cli.iva === 'Responsable Inscripto') {
+        const dRi = cli.riData?.[periodo];
+        return dRi ? calcularLiquidacionIVA(dRi).totalNetoVentas : 0;
+    }
+    if (cli.iva === 'Monotributo') {
+        return Number(cli.facturacionMensual?.[periodo]) || 0;
+    }
+    return 0;
+}
+
+function calcularAPR(cli, periodo, d) {
+    const baseAuto = getBaseAutomaticaAPR(cli, periodo);
+    const base = (d.baseImponible !== null && d.baseImponible !== '') ? Number(d.baseImponible) : baseAuto;
+    const impCalculado = base * ((Number(d.alicuotaPct) || 0) / 100);
+    const minimo = Number(d.minimoObligatorio) || 0;
+    const segHigiene = Math.max(impCalculado, minimo);
+    const aplicoMinimo = minimo > impCalculado && minimo > 0;
+    const publicidad = Number(d.publicidadPropaganda) || 0;
+
+    const diffSegHig = segHigiene - (Number(d.saldoFavorAnt) || 0) - (Number(d.retencionesApr) || 0);
+    const aPagarSegHig = diffSegHig > 0 ? diffSegHig : 0;
+    const nuevoSaldoFavor = diffSegHig < 0 ? Math.abs(diffSegHig) : 0;
+    const totalPagarAPR = aPagarSegHig + publicidad;
+
+    return { base, impCalculado, segHigiene, aplicoMinimo, publicidad, aPagarSegHig, nuevoSaldoFavor, totalPagarAPR };
+}
+
+function updAPR(clienteId, campo, valor) {
+    const cli = db.clientes.find(c => c.id === clienteId);
+    const d = getDatosAPR(cli, getPeriodoLiquidado());
+    if (campo === 'tipo') {
+        d.tipo = valor;
+    } else if (campo === 'baseImponible' && valor === '') {
+        d.baseImponible = null; // Vuelve a tomar automático
+    } else {
+        d[campo] = parseFloat(valor) || 0;
+    }
+    guardarDatos();
+    renderizarDetalleCliente();
+}
+
+function renderizarBloqueAPR(cli, periodo) {
+    if (!(cli.modulos || []).includes('tasa_muni')) return '';
+    const d = getDatosAPR(cli, periodo);
+
+    if (d.tipo === 'monotasa') {
+        return `
+            <div class="arca-card" style="padding:16px 24px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                    <div>
+                        <h3 style="font-size:15px;">🏛️ Tasa Municipal / APR (${formatearMesCorto(periodo)})</h3>
+                        <small class="card-meta">Modalidad: <strong>Monotasa (Importe fijo)</strong> — Se controla directo desde la tarea del Tablero Mensual.</small>
+                    </div>
+                    <select onchange="updAPR('${cli.id}', 'tipo', this.value)" style="padding:6px 10px; border-radius:6px; border:1px solid var(--border); font-size:12px; font-weight:600;">
+                        <option value="monotasa" selected>Modo: Monotasa (Fijo)</option>
+                        <option value="ddjj">Modo: DDJJ Seg. e Higiene + Publicidad</option>
+                    </select>
+                </div>
+            </div>`;
+    }
+
+    const c = calcularAPR(cli, periodo, d);
+    return `
+        <div class="arca-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+                <div>
+                    <h3 style="font-size:16px;">🏛️ APR — Seguridad e Higiene + Publicidad (${formatearMesCorto(periodo)})</h3>
+                    <small class="card-meta">La base toma automático la facturación del mes (podés editarla si corresponde)</small>
+                </div>
+                <select onchange="updAPR('${cli.id}', 'tipo', this.value)" style="padding:6px 10px; border-radius:6px; border:1px solid var(--border); font-size:12px; font-weight:600;">
+                    <option value="monotasa">Modo: Monotasa (Fijo)</option>
+                    <option value="ddjj" selected>Modo: DDJJ Seg. e Higiene + Publicidad</option>
+                </select>
+            </div>
+
+            <div class="dom-grid-2">
+                <table class="tax-table">
+                    <tr><th>Base Imponible ($)</th><td><input type="number" step="0.01" value="${c.base || ''}" placeholder="0,00" onchange="updAPR('${cli.id}', 'baseImponible', this.value)"></td></tr>
+                    <tr><th>Alícuota Seg. e Higiene (%)</th><td><input type="number" step="0.01" value="${d.alicuotaPct}" onchange="updAPR('${cli.id}', 'alicuotaPct', this.value)"></td></tr>
+                    <tr><th>Mínimo Obligatorio ($)</th><td><input type="number" step="0.01" value="${d.minimoObligatorio || ''}" placeholder="0,00" onchange="updAPR('${cli.id}', 'minimoObligatorio', this.value)"></td></tr>
+                    <tr><th>Saldo a Favor Anterior ($)</th><td><input type="number" step="0.01" value="${d.saldoFavorAnt || ''}" placeholder="0,00" onchange="updAPR('${cli.id}', 'saldoFavorAnt', this.value)"></td></tr>
+                    <tr><th>Retenciones / Percepciones ($)</th><td><input type="number" step="0.01" value="${d.retencionesApr || ''}" placeholder="0,00" onchange="updAPR('${cli.id}', 'retencionesApr', this.value)"></td></tr>
+                    <tr><th>Publicidad y Propaganda (Fijo $)</th><td><input type="number" step="0.01" value="${d.publicidadPropaganda || ''}" placeholder="0,00" onchange="updAPR('${cli.id}', 'publicidadPropaganda', this.value)"></td></tr>
+                </table>
+
+                <table class="tax-table">
+                    <thead><tr><th colspan="2">Determinación APR</th></tr></thead>
+                    <tbody>
+                        <tr><td>Impuesto por Alícuota (${d.alicuotaPct}%)</td><td class="num">${formatearMonedaDecimales(c.impCalculado)}</td></tr>
+                        <tr>
+                            <td>Tasa Seg. e Higiene Determinada ${c.aplicoMinimo ? '<span class="badge badge-otro">Aplica Mínimo</span>' : ''}</td>
+                            <td class="num"><strong>${formatearMonedaDecimales(c.segHigiene)}</strong></td>
+                        </tr>
+                        <tr><td>(-) Saldo Favor / Retenciones</td><td class="num">-${formatearMonedaDecimales((Number(d.saldoFavorAnt)||0) + (Number(d.retencionesApr)||0))}</td></tr>
+                        <tr><td>Neto Seg. e Higiene a Pagar</td><td class="num">${formatearMonedaDecimales(c.aPagarSegHig)}</td></tr>
+                        <tr><td>(+) Publicidad y Propaganda</td><td class="num">${formatearMonedaDecimales(c.publicidad)}</td></tr>
+                        <tr class="tax-row-danger">
+                            <td><strong>TOTAL A PAGAR APR</strong></td>
+                            <td class="num"><strong>${formatearMonedaDecimales(c.totalPagarAPR)}</strong></td>
+                        </tr>
+                        ${c.nuevoSaldoFavor > 0 ? `<tr class="tax-row-success"><td>Nuevo Saldo a Favor</td><td class="num">${formatearMonedaDecimales(c.nuevoSaldoFavor)}</td></tr>` : ''}
+                    </tbody>
+                </table>
+            </div>
+        </div>`;
 }
