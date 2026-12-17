@@ -773,8 +773,18 @@ function renderizarDetalleCliente() {
             </div>`;
     }
 
+    let bloqueRIHTML = '';
+    if (cli.iva === 'Responsable Inscripto') {
+        bloqueRIHTML = renderizarBloqueRI(cli, periodoActivo);
+    }
+
+    let bloqueMonoCMHTML = '';
+    if (cli.iva === 'Monotributo' && (cli.modulos || []).includes('cm')) {
+        bloqueMonoCMHTML = renderizarBloqueMonoCM(cli, periodoActivo);
+    }
+
     let bloque24MesesHTML = '';
-    if (cli.iva === 'Monotributo' || cli.iva === 'Responsable Inscripto') {
+    if (cli.iva === 'Monotributo') {
         const inputs24HTML = lista24.map((ym, idx) => {
             const val = cli.facturacionMensual[ym] || '';
             const esUltimos12 = idx >= 12;
@@ -806,14 +816,17 @@ function renderizarDetalleCliente() {
                     <h2 style="font-size:20px;">${cli.nombre}</h2>
                     <div class="card-meta">CUIT: ${cli.cuit} • ${cli.iva}${cli.iva === 'Monotributo' ? ' • Categoría ' + catActual : ''}</div>
                 </div>
-                <button class="btn btn-sm btn-outline" onclick="editarCliente('${cli.id}')">✏️ Editar Ficha / Categoría</button>
+                <button class="btn btn-sm btn-outline" onclick="editarCliente('${cli.id}')">✏️ Editar Ficha / Obligaciones</button>
             </div>
         </div>
+        ${bloqueRIHTML}
+        ${bloqueMonoCMHTML}
         ${bloqueArcaHTML}
         ${renderizarBloqueDomestica(cli, periodoActivo)}
         ${bloque24MesesHTML}
     `;
 }
+
 function toggleCategoriaMono() {
     const iva = document.getElementById('cliIva').value;
     const grupo = document.getElementById('grupoCategoriaMono');
@@ -1199,4 +1212,511 @@ async function cargarDesdeGitHub(manual = false) {
         console.error(err);
         if (manual) alert('❌ Error al leer de GitHub: ' + err.message);
     }
+}
+// ==========================================
+// MÓDULO IMPOSITIVO: RESPONSABLES INSCRIPTOS (IVA + IIBB / CM)
+// ==========================================
+function getPeriodoAnterior(periodo) {
+    const [anioStr, mesStr] = periodo.split('-');
+    let anio = parseInt(anioStr, 10);
+    let mes = parseInt(mesStr, 10) - 1;
+    if (mes === 0) { mes = 12; anio--; }
+    return `${anio}-${String(mes).padStart(2, '0')}`;
+}
+
+function getDatosRI(cli, periodo) {
+    if (!cli.riData) cli.riData = {};
+    if (!cli.riData[periodo]) {
+        const mesAnt = getPeriodoAnterior(periodo);
+        const ant = cli.riData[mesAnt];
+        let saldoTecAnt = 0;
+        let saldoLdAnt = 0;
+
+        if (ant) {
+            const calcAnt = calcularLiquidacionIVA(ant);
+            saldoTecAnt = calcAnt.nuevoSaldoTecnicoFavor;
+            saldoLdAnt = calcAnt.nuevoSaldoLdFavor;
+        }
+
+        cli.riData[periodo] = {
+            // Ventas Netas
+            vta_ri_21: 0, vta_cf_21: 0,
+            vta_ri_105: 0, vta_cf_105: 0,
+            vta_exento: 0,
+            // Compras Netas
+            cmp_21: 0, cmp_105: 0,
+            cmp_exento: 0, cmp_nograv: 0,
+            // Saldos y Retenciones IVA
+            reduccionIvaPct: 0,
+            saldoTecAnterior: saldoTecAnt,
+            retencionesIva: 0,
+            saldoLdAnterior: saldoLdAnt,
+            usoSld: 0,
+            // IIBB Local (por actividad)
+            iibbLocal: ant?.iibbLocal
+                ? ant.iibbLocal.map(a => ({
+                    actividad: a.actividad, monto: 0, alicuota: a.alicuota,
+                    saldoFavorAnt: calcularFilaIibbLocal(a).nuevoSaldoFavor,
+                    retenciones: 0, percepciones: 0, bancarias: 0
+                }))
+                : [{ actividad: 'Principal', monto: 0, alicuota: 1.5, saldoFavorAnt: 0, retenciones: 0, percepciones: 0, bancarias: 0 }],
+            // Convenio Multilateral (por jurisdicción)
+            cmJuris: ant?.cmJuris
+                ? ant.cmJuris.map(j => ({
+                    jurisdiccion: j.jurisdiccion, coeficiente: j.coeficiente, alicuota: j.alicuota,
+                    saldoFavorAnt: calcularFilaCM(j, calcularLiquidacionIVA(ant).totalNetoVentas).nuevoSaldoFavor,
+                    deducciones: 0
+                }))
+                : [
+                    { jurisdiccion: 'Buenos Aires', coeficiente: 0.80, alicuota: 3.5, saldoFavorAnt: 0, deducciones: 0 },
+                    { jurisdiccion: 'Capital Federal', coeficiente: 0.20, alicuota: 3.0, saldoFavorAnt: 0, deducciones: 0 }
+                ]
+        };
+    }
+    return cli.riData[periodo];
+}
+
+function calcularLiquidacionIVA(d) {
+    const iva_ri_21 = (Number(d.vta_ri_21) || 0) * 0.21;
+    const iva_cf_21 = (Number(d.vta_cf_21) || 0) * 0.21;
+    const iva_ri_105 = (Number(d.vta_ri_105) || 0) * 0.105;
+    const iva_cf_105 = (Number(d.vta_cf_105) || 0) * 0.105;
+    const vta_ex = Number(d.vta_exento) || 0;
+
+    const totalNetoVentas = (Number(d.vta_ri_21) || 0) + (Number(d.vta_cf_21) || 0) +
+                            (Number(d.vta_ri_105) || 0) + (Number(d.vta_cf_105) || 0) + vta_ex;
+    const debitoFiscal = iva_ri_21 + iva_cf_21 + iva_ri_105 + iva_cf_105;
+    const totalVentas = totalNetoVentas + debitoFiscal;
+
+    const iva_cmp_21 = (Number(d.cmp_21) || 0) * 0.21;
+    const iva_cmp_105 = (Number(d.cmp_105) || 0) * 0.105;
+    const totalNetoCompras = (Number(d.cmp_21) || 0) + (Number(d.cmp_105) || 0) +
+                             (Number(d.cmp_exento) || 0) + (Number(d.cmp_nograv) || 0);
+    const creditoFiscal = iva_cmp_21 + iva_cmp_105;
+    const totalCompras = totalNetoCompras + creditoFiscal;
+
+    const beneficioRed = debitoFiscal * ((Number(d.reduccionIvaPct) || 0) / 100);
+    const subtotalTecnico = debitoFiscal - creditoFiscal - beneficioRed;
+    const saldoTecnicoFinal = subtotalTecnico - (Number(d.saldoTecAnterior) || 0);
+
+    const nuevoSaldoTecnicoFavor = saldoTecnicoFinal < 0 ? Math.abs(saldoTecnicoFinal) : 0;
+    const tecnicoAPagar = saldoTecnicoFinal > 0 ? saldoTecnicoFinal : 0;
+
+    const subtotalLd = (Number(d.retencionesIva) || 0) + (Number(d.saldoLdAnterior) || 0) - (Number(d.usoSld) || 0);
+    const resultadoFinalIva = tecnicoAPagar - subtotalLd;
+
+    const totalAPagarIva = resultadoFinalIva > 0 ? resultadoFinalIva : 0;
+    const nuevoSaldoLdFavor = resultadoFinalIva < 0 ? Math.abs(resultadoFinalIva) : 0;
+
+    return {
+        iva_ri_21, iva_cf_21, iva_ri_105, iva_cf_105,
+        totalNetoVentas, debitoFiscal, totalVentas,
+        iva_cmp_21, iva_cmp_105, totalNetoCompras, creditoFiscal, totalCompras,
+        beneficioRed, subtotalTecnico, saldoTecnicoFinal,
+        nuevoSaldoTecnicoFavor, tecnicoAPagar,
+        subtotalLd, totalAPagarIva, nuevoSaldoLdFavor
+    };
+}
+function calcularFilaIibbLocal(item, montoAuto = null) {
+    const base = montoAuto !== null ? montoAuto : (Number(item.monto) || 0);
+    const impuesto = base * ((Number(item.alicuota) || 0) / 100);
+    const totalRet = (Number(item.retenciones) || 0) + (Number(item.percepciones) || 0) + (Number(item.bancarias) || 0);
+    const diff = impuesto - (Number(item.saldoFavorAnt) || 0) - totalRet;
+    return {
+        base,
+        impuesto,
+        totalRet,
+        aPagar: diff > 0 ? diff : 0,
+        nuevoSaldoFavor: diff < 0 ? Math.abs(diff) : 0
+    };
+}
+
+function calcularFilaCM(item, totalNeto) {
+    const baseJuris = (Number(totalNeto) || 0) * (Number(item.coeficiente) || 0);
+    const impuesto = baseJuris * ((Number(item.alicuota) || 0) / 100);
+    const diff = impuesto - (Number(item.saldoFavorAnt) || 0) - (Number(item.deducciones) || 0);
+    return {
+        baseJuris,
+        impuesto,
+        aPagar: diff > 0 ? diff : 0,
+        nuevoSaldoFavor: diff < 0 ? Math.abs(diff) : 0
+    };
+}
+
+function updRI(clienteId, campo, valor) {
+    const cli = db.clientes.find(c => c.id === clienteId);
+    const periodo = getPeriodoActivo();
+    const d = getDatosRI(cli, periodo);
+    d[campo] = parseFloat(valor) || 0;
+
+    // Si hay una sola actividad en IIBB Local y su monto estaba en 0 o sincronizado, actualizar con neto ventas
+    const calc = calcularLiquidacionIVA(d);
+    if (d.iibbLocal && d.iibbLocal.length === 1) {
+        d.iibbLocal[0].monto = calc.totalNetoVentas;
+    }
+
+    guardarDatos();
+    renderizarDetalleCliente();
+}
+
+function renderizarBloqueRI(cli, periodo) {
+    const d = getDatosRI(cli, periodo);
+    const c = calcularLiquidacionIVA(d);
+    const tieneLocal = (cli.modulos || []).includes('iibb_local');
+    const tieneCM = (cli.modulos || []).includes('cm');
+
+    const ivaHTML = `
+        <div class="arca-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+                <div>
+                    <h3 style="font-size:16px;">🧾 Papel de Trabajo IVA (${formatearMesCorto(periodo)})</h3>
+                    <small class="card-meta">Cargá los importes Netos (celdas celestes) y el sistema calcula IVA y saldos</small>
+                </div>
+                <div style="display:flex; align-items:center; gap:8px;">
+                    <label style="font-size:12px; font-weight:600;">Reducción IVA (%):</label>
+                    <input type="number" step="0.1" value="${d.reduccionIvaPct || 0}" onchange="updRI('${cli.id}', 'reduccionIvaPct', this.value)"
+                        style="width:70px; padding:5px; border:1px solid #cbd5e1; border-radius:6px; text-align:right; font-weight:600;">
+                </div>
+            </div>
+
+            <div class="tax-grid-3">
+                <!-- INGRESOS / VENTAS -->
+                <table class="tax-table">
+                    <thead>
+                        <tr><th>Ingresos (Ventas)</th><th class="num">Neto</th><th class="num">IVA</th><th class="num">Total</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><td>RI 21%</td><td><input type="number" step="0.01" value="${d.vta_ri_21 || ''}" placeholder="0,00" onchange="updRI('${cli.id}', 'vta_ri_21', this.value)"></td><td class="num">${formatearMonedaDecimales(c.iva_ri_21)}</td><td class="num">${formatearMonedaDecimales((Number(d.vta_ri_21)||0) + c.iva_ri_21)}</td></tr>
+                        <tr><td>CF 21%</td><td><input type="number" step="0.01" value="${d.vta_cf_21 || ''}" placeholder="0,00" onchange="updRI('${cli.id}', 'vta_cf_21', this.value)"></td><td class="num">${formatearMonedaDecimales(c.iva_cf_21)}</td><td class="num">${formatearMonedaDecimales((Number(d.vta_cf_21)||0) + c.iva_cf_21)}</td></tr>
+                        <tr><td>RI 10,5%</td><td><input type="number" step="0.01" value="${d.vta_ri_105 || ''}" placeholder="0,00" onchange="updRI('${cli.id}', 'vta_ri_105', this.value)"></td><td class="num">${formatearMonedaDecimales(c.iva_ri_105)}</td><td class="num">${formatearMonedaDecimales((Number(d.vta_ri_105)||0) + c.iva_ri_105)}</td></tr>
+                        <tr><td>CF 10,5%</td><td><input type="number" step="0.01" value="${d.vta_cf_105 || ''}" placeholder="0,00" onchange="updRI('${cli.id}', 'vta_cf_105', this.value)"></td><td class="num">${formatearMonedaDecimales(c.iva_cf_105)}</td><td class="num">${formatearMonedaDecimales((Number(d.vta_cf_105)||0) + c.iva_cf_105)}</td></tr>
+                        <tr><td>Exento</td><td><input type="number" step="0.01" value="${d.vta_exento || ''}" placeholder="0,00" onchange="updRI('${cli.id}', 'vta_exento', this.value)"></td><td class="num">$ 0,00</td><td class="num">${formatearMonedaDecimales(d.vta_exento)}</td></tr>
+                        <tr class="tax-row-total"><td>Total Ventas</td><td class="num">${formatearMonedaDecimales(c.totalNetoVentas)}</td><td class="num">${formatearMonedaDecimales(c.debitoFiscal)}</td><td class="num">${formatearMonedaDecimales(c.totalVentas)}</td></tr>
+                    </tbody>
+                </table>
+
+                <!-- COMPRAS -->
+                <table class="tax-table">
+                    <thead>
+                        <tr><th>Compras</th><th class="num">Neto</th><th class="num">IVA</th><th class="num">Total</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><td>21%</td><td><input type="number" step="0.01" value="${d.cmp_21 || ''}" placeholder="0,00" onchange="updRI('${cli.id}', 'cmp_21', this.value)"></td><td class="num">${formatearMonedaDecimales(c.iva_cmp_21)}</td><td class="num">${formatearMonedaDecimales((Number(d.cmp_21)||0) + c.iva_cmp_21)}</td></tr>
+                        <tr><td>10,50%</td><td><input type="number" step="0.01" value="${d.cmp_105 || ''}" placeholder="0,00" onchange="updRI('${cli.id}', 'cmp_105', this.value)"></td><td class="num">${formatearMonedaDecimales(c.iva_cmp_105)}</td><td class="num">${formatearMonedaDecimales((Number(d.cmp_105)||0) + c.iva_cmp_105)}</td></tr>
+                        <tr><td>Exento</td><td><input type="number" step="0.01" value="${d.cmp_exento || ''}" placeholder="0,00" onchange="updRI('${cli.id}', 'cmp_exento', this.value)"></td><td class="num">$ 0,00</td><td class="num">${formatearMonedaDecimales(d.cmp_exento)}</td></tr>
+                        <tr><td>No Gravado</td><td><input type="number" step="0.01" value="${d.cmp_nograv || ''}" placeholder="0,00" onchange="updRI('${cli.id}', 'cmp_nograv', this.value)"></td><td class="num">$ 0,00</td><td class="num">${formatearMonedaDecimales(d.cmp_nograv)}</td></tr>
+                        <tr class="tax-row-total"><td>Total Compras</td><td class="num">${formatearMonedaDecimales(c.totalNetoCompras)}</td><td class="num">${formatearMonedaDecimales(c.creditoFiscal)}</td><td class="num">${formatearMonedaDecimales(c.totalCompras)}</td></tr>
+                    </tbody>
+                </table>
+
+                <!-- LIQUIDACIÓN SALDO TÉCNICO Y LD -->
+                <table class="tax-table">
+                    <thead><tr><th colspan="2">Determinación IVA</th></tr></thead>
+                    <tbody>
+                        <tr><td>Total Débito Fiscal</td><td class="num">${formatearMonedaDecimales(c.debitoFiscal)}</td></tr>
+                        <tr><td>Total Crédito Fiscal</td><td class="num">${formatearMonedaDecimales(c.creditoFiscal)}</td></tr>
+                        ${c.beneficioRed > 0 ? `<tr><td>Beneficio Reducción</td><td class="num">-${formatearMonedaDecimales(c.beneficioRed)}</td></tr>` : ''}
+                        <tr class="tax-row-total"><td>Subtotal Saldo Técnico</td><td class="num">${formatearMonedaDecimales(c.subtotalTecnico)}</td></tr>
+                        <tr><td>Saldo Técnico DDJJ ant.</td><td><input type="number" step="0.01" value="${d.saldoTecAnterior || ''}" placeholder="0,00" onchange="updRI('${cli.id}', 'saldoTecAnterior', this.value)"></td></tr>
+                        <tr class="tax-row-highlight"><td>Saldo Técnico Final</td><td class="num">${formatearMonedaDecimales(c.saldoTecnicoFinal)}</td></tr>
+                        <tr><td>Retenciones y Perc.</td><td><input type="number" step="0.01" value="${d.retencionesIva || ''}" placeholder="0,00" onchange="updRI('${cli.id}', 'retencionesIva', this.value)"></td></tr>
+                        <tr><td>Saldo LD anterior</td><td><input type="number" step="0.01" value="${d.saldoLdAnterior || ''}" placeholder="0,00" onchange="updRI('${cli.id}', 'saldoLdAnterior', this.value)"></td></tr>
+                        <tr><td>Uso de SLD</td><td><input type="number" step="0.01" value="${d.usoSld || ''}" placeholder="0,00" onchange="updRI('${cli.id}', 'usoSld', this.value)"></td></tr>
+                        <tr class="${c.totalAPagarIva > 0 ? 'tax-row-danger' : 'tax-row-success'}">
+                            <td>${c.totalAPagarIva > 0 ? 'TOTAL IVA A PAGAR' : 'SALDO A FAVOR LD'}</td>
+                            <td class="num">${formatearMonedaDecimales(c.totalAPagarIva > 0 ? c.totalAPagarIva : c.nuevoSaldoLdFavor)}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    `;
+
+    return ivaHTML + renderizarSubBloqueIIBB_RI(cli, periodo, d, c.totalNetoVentas, tieneLocal, tieneCM);
+}
+function renderizarSubBloqueIIBB_RI(cli, periodo, d, totalNetoVentas, tieneLocal, tieneCM) {
+    let html = '';
+
+    // 1) IIBB LOCAL (POR ACTIVIDAD - FOTO 1)
+    if (tieneLocal) {
+        let totMonto = 0, totImp = 0, totRet = 0, totPagar = 0, totFavor = 0;
+        const filas = (d.iibbLocal || []).map((item, i) => {
+            const calc = calcularFilaIibbLocal(item);
+            totMonto += calc.base;
+            totImp += calc.impuesto;
+            totRet += calc.totalRet;
+            totPagar += calc.aPagar;
+            totFavor += calc.nuevoSaldoFavor;
+            return `
+                <tr>
+                    <td><input type="text" class="txt-left" value="${item.actividad}" onchange="updIibbLoc('${cli.id}', ${i}, 'actividad', this.value)"></td>
+                    <td><input type="number" step="0.01" value="${item.monto || ''}" placeholder="0,00" onchange="updIibbLoc('${cli.id}', ${i}, 'monto', this.value)"></td>
+                    <td><input type="number" step="0.01" value="${item.alicuota}" style="width:65px;" onchange="updIibbLoc('${cli.id}', ${i}, 'alicuota', this.value)"></td>
+                    <td class="num">${formatearMonedaDecimales(calc.impuesto)}</td>
+                    <td><input type="number" step="0.01" value="${item.saldoFavorAnt || ''}" placeholder="0,00" onchange="updIibbLoc('${cli.id}', ${i}, 'saldoFavorAnt', this.value)"></td>
+                    <td><input type="number" step="0.01" value="${item.retenciones || ''}" placeholder="0,00" onchange="updIibbLoc('${cli.id}', ${i}, 'retenciones', this.value)"></td>
+                    <td><input type="number" step="0.01" value="${item.percepciones || ''}" placeholder="0,00" onchange="updIibbLoc('${cli.id}', ${i}, 'percepciones', this.value)"></td>
+                    <td><input type="number" step="0.01" value="${item.bancarias || ''}" placeholder="0,00" onchange="updIibbLoc('${cli.id}', ${i}, 'bancarias', this.value)"></td>
+                    <td class="num">${formatearMonedaDecimales(calc.totalRet)}</td>
+                    <td class="num" style="color:var(--danger); font-weight:700;">${calc.aPagar > 0 ? formatearMonedaDecimales(calc.aPagar) : '-'}</td>
+                    <td class="num" style="color:var(--success); font-weight:700;">${calc.nuevoSaldoFavor > 0 ? formatearMonedaDecimales(calc.nuevoSaldoFavor) : '-'}</td>
+                    <td style="text-align:center;"><button class="btn-danger-ghost" onclick="delIibbLoc('${cli.id}', ${i})">&times;</button></td>
+                </tr>`;
+        }).join('');
+
+        html += `
+            <div class="arca-card">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                    <h3 style="font-size:16px;">🏛️ Ingresos Brutos Local (${formatearMesCorto(periodo)})</h3>
+                    <button class="btn btn-sm btn-outline" onclick="addIibbLoc('${cli.id}')">+ Agregar Actividad</button>
+                </div>
+                <div style="overflow-x:auto;">
+                    <table class="tax-table">
+                        <thead>
+                            <tr>
+                                <th>Actividad</th><th class="num">Monto Neto</th><th class="num">Alíc. %</th><th class="num">Impuesto</th>
+                                <th class="num">Saldo Favor Ant.</th><th class="num">Retenciones</th><th class="num">Percepciones</th>
+                                <th class="num">Bancarias</th><th class="num">Tot. Deducc.</th><th class="num">Total a Pagar</th><th class="num">Saldo a Favor</th><th></th>
+                            </tr>
+                        </thead>
+                        <tbody>${filas}</tbody>
+                        <tfoot>
+                            <tr class="tax-row-total">
+                                <td>Total</td><td class="num">${formatearMonedaDecimales(totMonto)}</td><td></td>
+                                <td class="num">${formatearMonedaDecimales(totImp)}</td><td></td><td></td><td></td><td></td>
+                                <td class="num">${formatearMonedaDecimales(totRet)}</td>
+                                <td class="num" style="color:var(--danger);">${formatearMonedaDecimales(totPagar)}</td>
+                                <td class="num" style="color:var(--success);">${formatearMonedaDecimales(totFavor)}</td><td></td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            </div>`;
+    }
+
+    // 2) CONVENIO MULTILATERAL RI (POR JURISDICCIÓN - FOTO 2)
+    if (tieneCM) {
+        let totBase = 0, totImp = 0, totPagar = 0, totFavor = 0;
+        const filasCM = (d.cmJuris || []).map((j, i) => {
+            const calc = calcularFilaCM(j, totalNetoVentas);
+            totBase += calc.baseJuris;
+            totImp += calc.impuesto;
+            totPagar += calc.aPagar;
+            totFavor += calc.nuevoSaldoFavor;
+            return `
+                <tr>
+                    <td><input type="text" class="txt-left" value="${j.jurisdiccion}" onchange="updCM_RI('${cli.id}', ${i}, 'jurisdiccion', this.value)"></td>
+                    <td class="num">${formatearMonedaDecimales(totalNetoVentas)}</td>
+                    <td><input type="number" step="0.0001" value="${j.coeficiente}" style="width:75px;" onchange="updCM_RI('${cli.id}', ${i}, 'coeficiente', this.value)"></td>
+                    <td class="num">${formatearMonedaDecimales(calc.baseJuris)}</td>
+                    <td><input type="number" step="0.01" value="${j.alicuota}" style="width:65px;" onchange="updCM_RI('${cli.id}', ${i}, 'alicuota', this.value)"></td>
+                    <td class="num">${formatearMonedaDecimales(calc.impuesto)}</td>
+                    <td><input type="number" step="0.01" value="${j.saldoFavorAnt || ''}" placeholder="0,00" onchange="updCM_RI('${cli.id}', ${i}, 'saldoFavorAnt', this.value)"></td>
+                    <td><input type="number" step="0.01" value="${j.deducciones || ''}" placeholder="0,00" onchange="updCM_RI('${cli.id}', ${i}, 'deducciones', this.value)"></td>
+                    <td class="num" style="color:var(--danger); font-weight:700;">${calc.aPagar > 0 ? formatearMonedaDecimales(calc.aPagar) : '-'}</td>
+                    <td class="num" style="color:var(--success); font-weight:700;">${calc.nuevoSaldoFavor > 0 ? formatearMonedaDecimales(calc.nuevoSaldoFavor) : '-'}</td>
+                    <td style="text-align:center;"><button class="btn-danger-ghost" onclick="delCM_RI('${cli.id}', ${i})">&times;</button></td>
+                </tr>`;
+        }).join('');
+
+        html += `
+            <div class="arca-card">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                    <h3 style="font-size:16px;">🗺️ Convenio Multilateral RI (${formatearMesCorto(periodo)})</h3>
+                    <button class="btn btn-sm btn-outline" onclick="addCM_RI('${cli.id}')">+ Agregar Jurisdicción</button>
+                </div>
+                <div style="overflow-x:auto;">
+                    <table class="tax-table">
+                        <thead>
+                            <tr>
+                                <th>Jurisdicción</th><th class="num">Neto Total</th><th class="num">Coeficiente</th><th class="num">Base Jurisd.</th>
+                                <th class="num">Alíc. %</th><th class="num">Impuesto</th><th class="num">Saldo Favor Ant.</th><th class="num">Deducciones</th>
+                                <th class="num">Total a Pagar</th><th class="num">Total a Favor</th><th></th>
+                            </tr>
+                        </thead>
+                        <tbody>${filasCM}</tbody>
+                        <tfoot>
+                            <tr class="tax-row-total">
+                                <td>Total</td><td></td><td></td><td class="num">${formatearMonedaDecimales(totBase)}</td><td></td>
+                                <td class="num">${formatearMonedaDecimales(totImp)}</td><td></td><td></td>
+                                <td class="num" style="color:var(--danger);">${formatearMonedaDecimales(totPagar)}</td>
+                                <td class="num" style="color:var(--success);">${formatearMonedaDecimales(totFavor)}</td><td></td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            </div>`;
+    }
+    return html;
+}
+// Acciones IIBB Local RI
+function updIibbLoc(clienteId, idx, campo, val) {
+    const d = getDatosRI(db.clientes.find(c => c.id === clienteId), getPeriodoActivo());
+    d.iibbLocal[idx][campo] = campo === 'actividad' ? val : (parseFloat(val) || 0);
+    guardarDatos();
+    renderizarDetalleCliente();
+}
+function addIibbLoc(clienteId) {
+    const d = getDatosRI(db.clientes.find(c => c.id === clienteId), getPeriodoActivo());
+    d.iibbLocal.push({ actividad: 'Nueva Act.', monto: 0, alicuota: 3.5, saldoFavorAnt: 0, retenciones: 0, percepciones: 0, bancarias: 0 });
+    guardarDatos();
+    renderizarDetalleCliente();
+}
+function delIibbLoc(clienteId, idx) {
+    const d = getDatosRI(db.clientes.find(c => c.id === clienteId), getPeriodoActivo());
+    d.iibbLocal.splice(idx, 1);
+    guardarDatos();
+    renderizarDetalleCliente();
+}
+
+// Acciones Convenio Multilateral RI
+function updCM_RI(clienteId, idx, campo, val) {
+    const d = getDatosRI(db.clientes.find(c => c.id === clienteId), getPeriodoActivo());
+    d.cmJuris[idx][campo] = campo === 'jurisdiccion' ? val : (parseFloat(val) || 0);
+    guardarDatos();
+    renderizarDetalleCliente();
+}
+function addCM_RI(clienteId) {
+    const d = getDatosRI(db.clientes.find(c => c.id === clienteId), getPeriodoActivo());
+    d.cmJuris.push({ jurisdiccion: 'Nueva Jurisd.', coeficiente: 0, alicuota: 3.5, saldoFavorAnt: 0, deducciones: 0 });
+    guardarDatos();
+    renderizarDetalleCliente();
+}
+function delCM_RI(clienteId, idx) {
+    const d = getDatosRI(db.clientes.find(c => c.id === clienteId), getPeriodoActivo());
+    d.cmJuris.splice(idx, 1);
+    guardarDatos();
+    renderizarDetalleCliente();
+}
+
+// ==========================================
+// CONVENIO MULTILATERAL MONOTRIBUTO (ALIMENTA 24 MESES)
+// ==========================================
+function getDatosMonoCM(cli, periodo) {
+    if (!cli.monoCmData) cli.monoCmData = {};
+    if (!cli.monoCmData[periodo]) {
+        const mesAnt = getPeriodoAnterior(periodo);
+        const ant = cli.monoCmData[mesAnt];
+        const montoInicial = Number(cli.facturacionMensual?.[periodo]) || 0;
+
+        cli.monoCmData[periodo] = {
+            montoTotal: montoInicial,
+            juris: ant?.juris
+                ? ant.juris.map(j => ({
+                    jurisdiccion: j.jurisdiccion,
+                    coeficiente: j.coeficiente,
+                    alicuota: j.alicuota,
+                    saldoFavorAnt: calcularFilaCM(j, ant.montoTotal).nuevoSaldoFavor,
+                    deducciones: 0
+                }))
+                : [
+                    { jurisdiccion: 'Bs As', coeficiente: 0.80, alicuota: 3.5, saldoFavorAnt: 0, deducciones: 0 },
+                    { jurisdiccion: 'Capital', coeficiente: 0.20, alicuota: 3.0, saldoFavorAnt: 0, deducciones: 0 }
+                ]
+        };
+    }
+    return cli.monoCmData[periodo];
+}
+
+function updMonoCM_Total(clienteId, valor) {
+    const cli = db.clientes.find(c => c.id === clienteId);
+    const periodo = getPeriodoActivo();
+    const d = getDatosMonoCM(cli, periodo);
+    const monto = parseFloat(valor) || 0;
+
+    d.montoTotal = monto;
+    // Sincronizar directo con los últimos 24 meses de Monotributo
+    if (!cli.facturacionMensual) cli.facturacionMensual = {};
+    cli.facturacionMensual[periodo] = monto;
+
+    guardarDatos();
+    renderizarDetalleCliente();
+}
+
+function updMonoCM_Fila(clienteId, idx, campo, val) {
+    const cli = db.clientes.find(c => c.id === clienteId);
+    const d = getDatosMonoCM(cli, getPeriodoActivo());
+    d.juris[idx][campo] = campo === 'jurisdiccion' ? val : (parseFloat(val) || 0);
+    guardarDatos();
+    renderizarDetalleCliente();
+}
+
+function addMonoCM_Fila(clienteId) {
+    const cli = db.clientes.find(c => c.id === clienteId);
+    const d = getDatosMonoCM(cli, getPeriodoActivo());
+    d.juris.push({ jurisdiccion: 'Nueva Jurisd.', coeficiente: 0, alicuota: 3.5, saldoFavorAnt: 0, deducciones: 0 });
+    guardarDatos();
+    renderizarDetalleCliente();
+}
+
+function delMonoCM_Fila(clienteId, idx) {
+    const cli = db.clientes.find(c => c.id === clienteId);
+    const d = getDatosMonoCM(cli, getPeriodoActivo());
+    d.juris.splice(idx, 1);
+    guardarDatos();
+    renderizarDetalleCliente();
+}
+
+function renderizarBloqueMonoCM(cli, periodo) {
+    const d = getDatosMonoCM(cli, periodo);
+    const montoTotal = Number(d.montoTotal) || 0;
+    let totBase = 0, totImp = 0, totPagar = 0, totFavor = 0;
+
+    const filas = (d.juris || []).map((j, i) => {
+        const calc = calcularFilaCM(j, montoTotal);
+        totBase += calc.baseJuris;
+        totImp += calc.impuesto;
+        totPagar += calc.aPagar;
+        totFavor += calc.nuevoSaldoFavor;
+        return `
+            <tr>
+                <td><input type="text" class="txt-left" value="${j.jurisdiccion}" onchange="updMonoCM_Fila('${cli.id}', ${i}, 'jurisdiccion', this.value)"></td>
+                <td class="num">${formatearMonedaDecimales(montoTotal)}</td>
+                <td><input type="number" step="0.0001" value="${j.coeficiente}" style="width:75px;" onchange="updMonoCM_Fila('${cli.id}', ${i}, 'coeficiente', this.value)"></td>
+                <td class="num">${formatearMonedaDecimales(calc.baseJuris)}</td>
+                <td><input type="number" step="0.01" value="${j.alicuota}" style="width:65px;" onchange="updMonoCM_Fila('${cli.id}', ${i}, 'alicuota', this.value)"></td>
+                <td class="num">${formatearMonedaDecimales(calc.impuesto)}</td>
+                <td><input type="number" step="0.01" value="${j.saldoFavorAnt || ''}" placeholder="0,00" onchange="updMonoCM_Fila('${cli.id}', ${i}, 'saldoFavorAnt', this.value)"></td>
+                <td><input type="number" step="0.01" value="${j.deducciones || ''}" placeholder="0,00" onchange="updMonoCM_Fila('${cli.id}', ${i}, 'deducciones', this.value)"></td>
+                <td class="num" style="color:var(--danger); font-weight:700;">${calc.aPagar > 0 ? formatearMonedaDecimales(calc.aPagar) : '-'}</td>
+                <td class="num" style="color:var(--success); font-weight:700;">${calc.nuevoSaldoFavor > 0 ? formatearMonedaDecimales(calc.nuevoSaldoFavor) : '-'}</td>
+                <td style="text-align:center;"><button class="btn-danger-ghost" onclick="delMonoCM_Fila('${cli.id}', ${i})">&times;</button></td>
+            </tr>`;
+    }).join('');
+
+    return `
+        <div class="arca-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+                <div>
+                    <h3 style="font-size:16px;">🗺️ Convenio Multilateral Monotributo (${formatearMesCorto(periodo)})</h3>
+                    <small class="card-meta">El monto facturado que cargues acá actualiza automáticamente los 24 meses</small>
+                </div>
+                <div style="display:flex; align-items:center; gap:10px;">
+                    <label style="font-size:12px; font-weight:700;">Facturación del Mes ($):</label>
+                    <input type="number" step="0.01" value="${montoTotal || ''}" placeholder="0,00" onchange="updMonoCM_Total('${cli.id}', this.value)"
+                        style="width:150px; padding:6px 10px; border:1px solid var(--primary); border-radius:6px; text-align:right; font-weight:700; background:#eff6ff;">
+                    <button class="btn btn-sm btn-outline" onclick="addMonoCM_Fila('${cli.id}')">+ Jurisdicción</button>
+                </div>
+            </div>
+            <div style="overflow-x:auto;">
+                <table class="tax-table">
+                    <thead>
+                        <tr>
+                            <th>Jurisdicción</th><th class="num">Monto Total</th><th class="num">Coeficiente</th><th class="num">Base Jurisd.</th>
+                            <th class="num">Alíc. %</th><th class="num">Impuesto</th><th class="num">Saldo Favor Ant.</th><th class="num">Deducciones</th>
+                            <th class="num">Total a Pagar</th><th class="num">Total a Favor</th><th></th>
+                        </tr>
+                    </thead>
+                    <tbody>${filas}</tbody>
+                    <tfoot>
+                        <tr class="tax-row-total">
+                            <td>Total</td><td class="num">${formatearMonedaDecimales(montoTotal)}</td><td></td><td class="num">${formatearMonedaDecimales(totBase)}</td><td></td>
+                            <td class="num">${formatearMonedaDecimales(totImp)}</td><td></td><td></td>
+                            <td class="num" style="color:var(--danger);">${formatearMonedaDecimales(totPagar)}</td>
+                            <td class="num" style="color:var(--success);">${formatearMonedaDecimales(totFavor)}</td><td></td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+        </div>`;
 }
