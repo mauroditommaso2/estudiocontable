@@ -711,6 +711,9 @@ function actualizarFacturacionMes(clienteId, ym, valor) {
     if (!cli) return;
     if (!cli.facturacionMensual) cli.facturacionMensual = {};
     cli.facturacionMensual[ym] = parseFloat(valor) || 0;
+    if (cli.iva === 'Monotributo' && (cli.modulos || []).includes('iibb_local') && cli.riData?.[ym]?.iibbLocal?.length === 1) {
+    cli.riData[ym].iibbLocal[0].monto = parseFloat(valor) || 0;
+    }
     guardarDatos();
     renderizarDetalleCliente();
 }
@@ -886,6 +889,7 @@ function renderizarDetalleCliente() {
 
         ${bloqueRIHTML}
         ${bloqueMonoCMHTML}
+        ${renderizarBloqueIIBBLocal(cli, periodoActivo)}
         ${renderizarBloqueAPR(cli, periodoActivo)}
         ${bloqueArcaHTML}
         ${renderizarBloqueDomestica(cli, periodoActivo)}
@@ -1506,7 +1510,7 @@ function renderizarBloqueRI(cli, periodo) {
     `;
 
     return ivaHTML +
-           renderizarSubBloqueIIBB_RI(cli, periodo, d, c.totalNetoVentas, tieneLocal, tieneCM) +
+           renderizarSubBloqueIIBB_RI(cli, periodo, d, c.totalNetoVentas, false, tieneCM) +
            renderizarResumenAnualRI(cli, periodo);
 }
 
@@ -2124,4 +2128,108 @@ function autoAjustarAltura(el) {
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = el.scrollHeight + 'px';
+}
+// ==========================================
+// MÓDULO INGRESOS BRUTOS LOCAL (PARA TODOS LOS CLIENTES)
+// ==========================================
+function getListaIibbLocal(cli, periodo) {
+    // Usamos cli.riData[periodo].iibbLocal para conservar todo lo que ya tengas cargado
+    if (!cli.riData) cli.riData = {};
+    if (!cli.riData[periodo]) {
+        getDatosRI(cli, periodo);
+    }
+    if (!cli.riData[periodo].iibbLocal) {
+        cli.riData[periodo].iibbLocal = [
+            { actividad: 'Principal', monto: 0, alicuota: 3.5, saldoFavorAnt: 0, retenciones: 0, percepciones: 0, bancarias: 0 }
+        ];
+    }
+    // Si es Monotributo y la única actividad está en 0, precargar con la facturación del mes
+    const lista = cli.riData[periodo].iibbLocal;
+    if (cli.iva === 'Monotributo' && lista.length === 1 && !lista[0].monto) {
+        lista[0].monto = Number(cli.facturacionMensual?.[periodo]) || 0;
+    }
+    return lista;
+}
+
+function updIibbLoc(clienteId, idx, campo, val) {
+    const cli = db.clientes.find(c => c.id === clienteId);
+    const lista = getListaIibbLocal(cli, getPeriodoLiquidado());
+    lista[idx][campo] = campo === 'actividad' ? val : (parseFloat(val) || 0);
+    guardarDatos();
+    renderizarDetalleCliente();
+}
+
+function addIibbLoc(clienteId) {
+    const cli = db.clientes.find(c => c.id === clienteId);
+    const lista = getListaIibbLocal(cli, getPeriodoLiquidado());
+    lista.push({ actividad: 'Nueva Act.', monto: 0, alicuota: 3.5, saldoFavorAnt: 0, retenciones: 0, percepciones: 0, bancarias: 0 });
+    guardarDatos();
+    renderizarDetalleCliente();
+}
+
+function delIibbLoc(clienteId, idx) {
+    const cli = db.clientes.find(c => c.id === clienteId);
+    const lista = getListaIibbLocal(cli, getPeriodoLiquidado());
+    lista.splice(idx, 1);
+    guardarDatos();
+    renderizarDetalleCliente();
+}
+
+function renderizarBloqueIIBBLocal(cli, periodo) {
+    if (!(cli.modulos || []).includes('iibb_local')) return '';
+    const lista = getListaIibbLocal(cli, periodo);
+
+    let totMonto = 0, totImp = 0, totRet = 0, totPagar = 0, totFavor = 0;
+    const filas = lista.map((item, i) => {
+        const calc = calcularFilaIibbLocal(item);
+        totMonto += calc.base;
+        totImp += calc.impuesto;
+        totRet += calc.totalRet;
+        totPagar += calc.aPagar;
+        totFavor += calc.nuevoSaldoFavor;
+        return `
+            <tr>
+                <td><input type="text" class="txt-left" value="${item.actividad}" onchange="updIibbLoc('${cli.id}', ${i}, 'actividad', this.value)"></td>
+                <td><input type="number" step="0.01" value="${item.monto || ''}" placeholder="0,00" onchange="updIibbLoc('${cli.id}', ${i}, 'monto', this.value)"></td>
+                <td><input type="number" step="0.01" value="${item.alicuota}" style="width:65px;" onchange="updIibbLoc('${cli.id}', ${i}, 'alicuota', this.value)"></td>
+                <td class="num">${formatearMonedaDecimales(calc.impuesto)}</td>
+                <td><input type="number" step="0.01" value="${item.saldoFavorAnt || ''}" placeholder="0,00" onchange="updIibbLoc('${cli.id}', ${i}, 'saldoFavorAnt', this.value)"></td>
+                <td><input type="number" step="0.01" value="${item.retenciones || ''}" placeholder="0,00" onchange="updIibbLoc('${cli.id}', ${i}, 'retenciones', this.value)"></td>
+                <td><input type="number" step="0.01" value="${item.percepciones || ''}" placeholder="0,00" onchange="updIibbLoc('${cli.id}', ${i}, 'percepciones', this.value)"></td>
+                <td><input type="number" step="0.01" value="${item.bancarias || ''}" placeholder="0,00" onchange="updIibbLoc('${cli.id}', ${i}, 'bancarias', this.value)"></td>
+                <td class="num">${formatearMonedaDecimales(calc.totalRet)}</td>
+                <td class="num" style="color:var(--danger); font-weight:700;">${calc.aPagar > 0 ? formatearMonedaDecimales(calc.aPagar) : '-'}</td>
+                <td class="num" style="color:var(--success); font-weight:700;">${calc.nuevoSaldoFavor > 0 ? formatearMonedaDecimales(calc.nuevoSaldoFavor) : '-'}</td>
+                <td style="text-align:center;"><button class="btn-danger-ghost" onclick="delIibbLoc('${cli.id}', ${i})">&times;</button></td>
+            </tr>`;
+    }).join('');
+
+    return `
+        <div class="arca-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                <h3 style="font-size:16px;">🏛️ Ingresos Brutos Local (${formatearMesCorto(periodo)})</h3>
+                <button class="btn btn-sm btn-outline" onclick="addIibbLoc('${cli.id}')">+ Agregar Actividad</button>
+            </div>
+            <div style="overflow-x:auto;">
+                <table class="tax-table">
+                    <thead>
+                        <tr>
+                            <th>Actividad</th><th class="num">Monto Neto</th><th class="num">Alíc. %</th><th class="num">Impuesto</th>
+                            <th class="num">Saldo Favor Ant.</th><th class="num">Retenciones</th><th class="num">Percepciones</th>
+                            <th class="num">Bancarias</th><th class="num">Tot. Deducc.</th><th class="num">Total a Pagar</th><th class="num">Saldo a Favor</th><th></th>
+                        </tr>
+                    </thead>
+                    <tbody>${filas}</tbody>
+                    <tfoot>
+                        <tr class="tax-row-total">
+                            <td>Total</td><td class="num">${formatearMonedaDecimales(totMonto)}</td><td></td>
+                            <td class="num">${formatearMonedaDecimales(totImp)}</td><td></td><td></td><td></td><td></td>
+                            <td class="num">${formatearMonedaDecimales(totRet)}</td>
+                            <td class="num" style="color:var(--danger);">${formatearMonedaDecimales(totPagar)}</td>
+                            <td class="num" style="color:var(--success);">${formatearMonedaDecimales(totFavor)}</td><td></td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+        </div>`;
 }
