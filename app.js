@@ -283,6 +283,9 @@ function calcularDeudaAnterior(cli, periodoActual) {
 }
 
 function renderizarHonorarios(periodo) {
+    const lblMod = document.getElementById('lblValorModulo');
+    if (lblMod) lblMod.textContent = formatearMoneda(getValorModulo());
+
     const tbody = document.getElementById('tabla-honorarios');
     const filtroTexto = document.getElementById('buscarHonorarios').value.toLowerCase();
     const filtroPago = document.getElementById('filtroPago').value;
@@ -297,26 +300,50 @@ function renderizarHonorarios(periodo) {
         const pactado = Number(reg.cobro.pactado) || 0;
         const pagado = Number(reg.cobro.pagado) || 0;
         const deudaAnt = calcularDeudaAnterior(cli, periodo);
-        const saldoTotal = (pactado - pagado) + deudaAnt;
+        const saldoMensualTotal = (pactado - pagado) + deudaAnt;
 
-        if (filtroPago === 'deuda' && saldoTotal <= 0) return;
-        if (filtroPago === 'pagado' && saldoTotal > 0) return;
+        const esRI = cli.iva === 'Responsable Inscripto';
+        const gan = esRI ? getEstadoModulosGanancias(cli) : { pactados: 0, pagados: 0, pendientes: 0, pesosPendientes: 0 };
+        const tieneAlgunaDeuda = saldoMensualTotal > 0 || gan.pendientes > 0;
+
+        if (filtroPago === 'deuda' && !tieneAlgunaDeuda) return;
+        if (filtroPago === 'pagado' && tieneAlgunaDeuda) return;
+
+        const badgeGanHTML = esRI
+            ? (gan.pendientes > 0
+                ? `<div style="margin-top:4px; font-size:11px; color:#7e22ce; background:#f3e8ff; padding:3px 7px; border-radius:5px; display:inline-block;">
+                     📐 Ganancias: Debe <strong>${gan.pendientes} mód.</strong> (${formatearMoneda(gan.pesosPendientes)})
+                   </div>`
+                : (gan.pactados > 0
+                    ? `<div style="margin-top:4px; font-size:11px; color:var(--success);">📐 Ganancias: Saldado (${gan.pactados} mód.)</div>`
+                    : ''))
+            : '';
 
         const tr = document.createElement('tr');
         tr.innerHTML = `
-            <td><strong class="client-link" onclick="abrirDetalleCliente('${cli.id}')">${cli.nombre}</strong><br><small style="color:var(--muted)">${cli.cuit}</small></td>
+            <td>
+                <strong class="client-link" onclick="abrirDetalleCliente('${cli.id}')">${cli.nombre}</strong><br>
+                <small style="color:var(--muted)">${cli.cuit}</small>
+                ${badgeGanHTML}
+            </td>
             <td>${cli.iva}</td>
             <td>${formatearMoneda(pactado)}</td>
             <td style="color:var(--success); font-weight:600;">${formatearMoneda(pagado)}</td>
-            <td style="color:${saldoTotal > 0 ? 'var(--danger)' : 'var(--muted)'}; font-weight:700;">
-                ${saldoTotal > 0 ? formatearMoneda(saldoTotal) : '✅ Saldado'}
+            <td style="color:${saldoMensualTotal > 0 ? 'var(--danger)' : 'var(--muted)'}; font-weight:700;">
+                ${saldoMensualTotal > 0 ? formatearMoneda(saldoMensualTotal) : '✅ Saldado'}
                 ${deudaAnt > 0 ? `<br><small style="font-weight:500;">(Incl. ${formatearMoneda(deudaAnt)} anterior)</small>` : ''}
             </td>
             <td>${reg.cobro.medio || 'Pendiente'}</td>
-            <td><button class="btn btn-sm btn-primary" onclick="abrirModalCobro('${cli.id}')">Registrar / Editar</button></td>`;
+            <td>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <button class="btn btn-sm btn-primary" onclick="abrirModalCobro('${cli.id}')">Abono Mes</button>
+                    ${esRI ? `<button class="btn btn-sm btn-outline" onclick="abrirModalGananciasMod('${cli.id}')">📐 Ganancias</button>` : ''}
+                </div>
+            </td>`;
         tbody.appendChild(tr);
     });
 }
+
 function abrirModalCobro(clienteId) {
     const periodo = getPeriodoActivo();
     asegurarPeriodo(periodo);
@@ -2009,4 +2036,66 @@ function renderizarBloqueAPR(cli, periodo) {
                 </table>
             </div>
         </div>`;
+}
+// ==========================================
+// HONORARIOS DDJJ GANANCIAS (EN MÓDULOS CPCE)
+// ==========================================
+function getValorModulo() {
+    return Number(db.valorModuloCPCE) || 0;
+}
+
+function configurarValorModulo() {
+    const actual = getValorModulo();
+    const nuevo = prompt('Ingresá el valor actual del Módulo del Consejo de Ciencias Económicas ($):', actual);
+    if (nuevo === null) return;
+    db.valorModuloCPCE = parseFloat(nuevo) || 0;
+    guardarDatos();
+    renderizarTodo();
+    mostrarToast('📐 Valor del Módulo actualizado a ' + formatearMoneda(db.valorModuloCPCE));
+}
+
+function getEstadoModulosGanancias(cli) {
+    const pactados = Number(cli.gananciasModulosPactados) || 0;
+    const pagados = Number(cli.gananciasModulosPagados) || 0;
+    const pendientes = Math.max(0, pactados - pagados);
+    const pesosPendientes = pendientes * getValorModulo();
+    return { pactados, pagados, pendientes, pesosPendientes };
+}
+
+function abrirModalGananciasMod(clienteId) {
+    const cli = db.clientes.find(c => c.id === clienteId);
+    if (!cli) return;
+    const est = getEstadoModulosGanancias(cli);
+    const valMod = getValorModulo();
+
+    document.getElementById('modalGanTitulo').textContent = `Ganancias (Módulos): ${cli.nombre}`;
+    document.getElementById('ganClienteId').value = clienteId;
+    document.getElementById('ganModulosPactados').value = est.pactados;
+    document.getElementById('ganModulosPagados').value = est.pagados;
+    document.getElementById('ganSumarPagoMod').value = 0;
+
+    document.getElementById('infoGananciasResumen').innerHTML =
+        `Valor Módulo vigente: <strong>${formatearMoneda(valMod)}</strong><br>` +
+        `Saldo actual: <strong>${est.pendientes} módulos</strong> (${formatearMoneda(est.pesosPendientes)})`;
+
+    document.getElementById('modalGananciasMod').classList.add('open');
+}
+
+function guardarModulosGanancias(e) {
+    e.preventDefault();
+    const clienteId = document.getElementById('ganClienteId').value;
+    const cli = db.clientes.find(c => c.id === clienteId);
+    if (!cli) return;
+
+    const pactados = parseFloat(document.getElementById('ganModulosPactados').value) || 0;
+    const pagadosBase = parseFloat(document.getElementById('ganModulosPagados').value) || 0;
+    const pagoHoy = parseFloat(document.getElementById('ganSumarPagoMod').value) || 0;
+
+    cli.gananciasModulosPactados = pactados;
+    cli.gananciasModulosPagados = pagadosBase + pagoHoy;
+
+    guardarDatos();
+    cerrarModal('modalGananciasMod');
+    renderizarTodo();
+    mostrarToast('📐 Módulos de Ganancias actualizados');
 }
