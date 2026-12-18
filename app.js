@@ -607,18 +607,49 @@ function calcularCategoriaCorrespondiente(total12Meses) {
     return 'EXCEDIDO';
 }
 
-function generarUltimos24Meses(periodoBase) {
+function generar4TandasSemestrales(periodoBase) {
+    const [anioStr, mesStr] = periodoBase.split('-');
+    const anio = parseInt(anioStr, 10);
+    const mes = parseInt(mesStr, 10);
+
+    // Semestre actual: 0 = Ene-Jun, 1 = Jul-Dic
+    const semActual = mes <= 6 ? 0 : 1;
+
+    // Queremos 4 tandas: 2 anteriores al semestre actual, el semestre actual, y 1 futuro
+    // Índices relativos respecto al semestre actual: -2, -1, 0, +1
+    const tandas = [];
+    for (let offset = -2; offset <= 1; offset++) {
+        const totalSem = (anio * 2 + semActual) + offset;
+        const a = Math.floor(totalSem / 2);
+        const s = totalSem % 2; // 0 = Ene-Jun, 1 = Jul-Dic
+        const mesInicio = s === 0 ? 1 : 7;
+        const meses = [];
+        for (let m = mesInicio; m < mesInicio + 6; m++) {
+            meses.push(`${a}-${String(m).padStart(2, '0')}`);
+        }
+        tandas.push({
+            titulo: s === 0 ? `1.er Semestre ${a} (Ene – Jun)` : `2.º Semestre ${a} (Jul – Dic)`,
+            anio: a,
+            semestre: s + 1,
+            meses
+        });
+    }
+    return tandas; // [Tanda -2, Tanda -1, Tanda Actual, Tanda Siguiente]
+}
+
+function generarUltimos12Moviles(periodoBase) {
     const [anioStr, mesStr] = periodoBase.split('-');
     let anio = parseInt(anioStr, 10);
     let mes = parseInt(mesStr, 10);
     const meses = [];
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 12; i++) {
         meses.unshift(`${anio}-${String(mes).padStart(2, '0')}`);
         mes--;
         if (mes === 0) { mes = 12; anio--; }
     }
     return meses;
 }
+
 
 function formatearMesCorto(ym) {
     const nombres = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
@@ -691,28 +722,32 @@ function renderizarDetalleCliente() {
 
     if (!cli.facturacionMensual) cli.facturacionMensual = {};
     const periodoGestion = getPeriodoActivo();
-    const periodoActivo = getPeriodoLiquidado(); // Mes cerrado que se liquida (ej. Nov si estás en Dic)
-    const lista24 = generarUltimos24Meses(periodoActivo);
-    const ultimos12 = lista24.slice(12);
-    const anteriores12 = lista24.slice(0, 12);
+    const periodoActivo = getPeriodoLiquidado();
 
-    const total12 = ultimos12.reduce((acc, ym) => acc + (Number(cli.facturacionMensual[ym]) || 0), 0);
-    const sem1_ult12 = ultimos12.slice(0, 6).reduce((acc, ym) => acc + (Number(cli.facturacionMensual[ym]) || 0), 0);
-    const sem2_ult12 = ultimos12.slice(6, 12).reduce((acc, ym) => acc + (Number(cli.facturacionMensual[ym]) || 0), 0);
+    const ultimos12 = generarUltimos12Moviles(periodoActivo);
+    const tandas = generar4TandasSemestrales(periodoActivo);
+    // tandas[0] = Sem -2 | tandas[1] = Sem -1 | tandas[2] = Sem Actual | tandas[3] = Sem +1
 
-    const totalAnt12 = anteriores12.reduce((acc, ym) => acc + (Number(cli.facturacionMensual[ym]) || 0), 0);
-    const sem1_ant12 = anteriores12.slice(0, 6).reduce((acc, ym) => acc + (Number(cli.facturacionMensual[ym]) || 0), 0);
-    const sem2_ant12 = anteriores12.slice(6, 12).reduce((acc, ym) => acc + (Number(cli.facturacionMensual[ym]) || 0), 0);
+    const sumarMeses = (lista) => lista.reduce((acc, ym) => acc + (Number(cli.facturacionMensual[ym]) || 0), 0);
+
+    const total12Movil = sumarMeses(ultimos12);
+    const sumT0 = sumarMeses(tandas[0].meses);
+    const sumT1 = sumarMeses(tandas[1].meses);
+    const sumT2 = sumarMeses(tandas[2].meses);
+
+    // Dos ventanas anuales de recategorización (Tanda 0 + Tanda 1) y (Tanda 1 + Tanda 2)
+    const totalVentanaAnt = sumT0 + sumT1;
+    const totalVentanaAct = sumT1 + sumT2;
 
     const escala = getEscalaMono();
     const catActual = cli.categoriaMono || 'A';
     const topeActual = Number(escala[catActual]) || 0;
-    const pctConsumido = topeActual > 0 ? (total12 / topeActual) * 100 : 0;
-    const saldoDisponible = topeActual - total12;
+    const pctConsumido = topeActual > 0 ? (total12Movil / topeActual) * 100 : 0;
+    const saldoDisponible = topeActual - total12Movil;
     const progClass = pctConsumido > 100 ? 'prog-danger' : (pctConsumido >= 80 ? 'prog-warn' : 'prog-ok');
 
-    const catRecatActual = calcularCategoriaCorrespondiente(total12);
-    const catRecatAnterior = calcularCategoriaCorrespondiente(totalAnt12);
+    const catVentanaAnt = calcularCategoriaCorrespondiente(totalVentanaAnt);
+    const catVentanaAct = calcularCategoriaCorrespondiente(totalVentanaAct);
 
     let bloqueArcaHTML = '';
     if (cli.iva === 'Monotributo') {
@@ -720,9 +755,9 @@ function renderizarDetalleCliente() {
             <div class="arca-card">
                 <div class="arca-header">
                     <div>
-                        <div class="arca-subtitle">FACTURACIÓN ÚLTIMOS 12 MESES (${formatearMesCorto(ultimos12[0])} - ${formatearMesCorto(ultimos12[11])})</div>
+                        <div class="arca-subtitle">FACTURACIÓN ÚLTIMOS 12 MESES MÓVILES (${formatearMesCorto(ultimos12[0])} - ${formatearMesCorto(ultimos12[11])})</div>
                         <div class="arca-big-number">
-                            ${formatearMonedaDecimales(total12)}
+                            ${formatearMonedaDecimales(total12Movil)}
                             <span class="arca-tope">/ ${formatearMonedaDecimales(topeActual)}</span>
                         </div>
                     </div>
@@ -738,75 +773,63 @@ function renderizarDetalleCliente() {
                 <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap:16px; margin-top:20px;">
                     <div class="semestre-box">
                         <div style="padding:10px 16px; background:#f1f5f9; font-size:12px; font-weight:700; color:#475569;">
-                            📅 CONTROL SEMESTRAL ANTERIOR (${formatearMesCorto(anteriores12[0])} – ${formatearMesCorto(anteriores12[11])})
+                            📅 RECATEGORIZACIÓN ANTERIOR (${formatearMesCorto(tandas[0].meses[0])} – ${formatearMesCorto(tandas[1].meses[5])})
                         </div>
-                        <div class="semestre-row">
-                            <span>1.er semestre (${formatearMesCorto(anteriores12[0])} - ${formatearMesCorto(anteriores12[5])})</span>
-                            <span>${formatearMonedaDecimales(sem1_ant12)}</span>
-                        </div>
-                        <div class="semestre-row">
-                            <span>2.º semestre (${formatearMesCorto(anteriores12[6])} - ${formatearMesCorto(anteriores12[11])})</span>
-                            <span>${formatearMonedaDecimales(sem2_ant12)}</span>
-                        </div>
-                        <div class="semestre-row">
-                            <span>TOTAL ANUAL</span>
-                            <span>${formatearMonedaDecimales(totalAnt12)} &nbsp;<span class="cat-pill">Cat. ${catRecatAnterior}</span></span>
-                        </div>
+                        <div class="semestre-row"><span>${tandas[0].titulo}</span><span>${formatearMonedaDecimales(sumT0)}</span></div>
+                        <div class="semestre-row"><span>${tandas[1].titulo}</span><span>${formatearMonedaDecimales(sumT1)}</span></div>
+                        <div class="semestre-row"><span>TOTAL ANUAL</span><span>${formatearMonedaDecimales(totalVentanaAnt)} &nbsp;<span class="cat-pill">Cat. ${catVentanaAnt}</span></span></div>
                     </div>
                     <div class="semestre-box">
                         <div style="padding:10px 16px; background:#eff6ff; font-size:12px; font-weight:700; color:var(--primary);">
-                            📅 CONTROL SEMESTRAL ACTUAL (${formatearMesCorto(ultimos12[0])} – ${formatearMesCorto(ultimos12[11])})
+                            📅 RECATEGORIZACIÓN ACTUAL (${formatearMesCorto(tandas[1].meses[0])} – ${formatearMesCorto(tandas[2].meses[5])})
                         </div>
-                        <div class="semestre-row">
-                            <span>1.er semestre (${formatearMesCorto(ultimos12[0])} - ${formatearMesCorto(ultimos12[5])})</span>
-                            <span>${formatearMonedaDecimales(sem1_ult12)}</span>
-                        </div>
-                        <div class="semestre-row">
-                            <span>2.º semestre (${formatearMesCorto(ultimos12[6])} - ${formatearMesCorto(ultimos12[11])})</span>
-                            <span>${formatearMonedaDecimales(sem2_ult12)}</span>
-                        </div>
-                        <div class="semestre-row">
-                            <span>TOTAL ANUAL</span>
-                            <span>${formatearMonedaDecimales(total12)} &nbsp;<span class="cat-pill">Cat. ${catRecatActual}</span></span>
-                        </div>
+                        <div class="semestre-row"><span>${tandas[1].titulo}</span><span>${formatearMonedaDecimales(sumT1)}</span></div>
+                        <div class="semestre-row"><span>${tandas[2].titulo}</span><span>${formatearMonedaDecimales(sumT2)}</span></div>
+                        <div class="semestre-row"><span>TOTAL ANUAL</span><span>${formatearMonedaDecimales(totalVentanaAct)} &nbsp;<span class="cat-pill">Cat. ${catVentanaAct}</span></span></div>
                     </div>
                 </div>
             </div>`;
     }
 
-    let bloqueRIHTML = '';
-    if (cli.iva === 'Responsable Inscripto') {
-        bloqueRIHTML = renderizarBloqueRI(cli, periodoActivo);
-    }
-
-    let bloqueMonoCMHTML = '';
-    if (cli.iva === 'Monotributo' && (cli.modulos || []).includes('cm')) {
-        bloqueMonoCMHTML = renderizarBloqueMonoCM(cli, periodoActivo);
-    }
+    let bloqueRIHTML = cli.iva === 'Responsable Inscripto' ? renderizarBloqueRI(cli, periodoActivo) : '';
+    let bloqueMonoCMHTML = (cli.iva === 'Monotributo' && (cli.modulos || []).includes('cm')) ? renderizarBloqueMonoCM(cli, periodoActivo) : '';
 
     let bloque24MesesHTML = '';
     if (cli.iva === 'Monotributo') {
-        const inputs24HTML = lista24.map((ym, idx) => {
-            const val = cli.facturacionMensual[ym] || '';
-            const esUltimos12 = idx >= 12;
+        const tandasHTML = tandas.map((tanda, tIdx) => {
+            const subtotalTanda = sumarMeses(tanda.meses);
+            const esActual = tIdx === 2;
+            const inputsTanda = tanda.meses.map(ym => {
+                const val = cli.facturacionMensual[ym] || '';
+                const esMesLiquidado = ym === periodoActivo;
+                return `
+                    <div class="mes-input-card" style="${esMesLiquidado ? 'border: 2px solid var(--primary); background:#eff6ff;' : ''}">
+                        <label>
+                            <span>${formatearMesCorto(ym)}</span>
+                            ${esMesLiquidado ? '<small style="color:var(--primary); font-weight:700;">Liquidando</small>' : ''}
+                        </label>
+                        <input type="number" step="0.01" placeholder="0,00" value="${val}"
+                            onchange="actualizarFacturacionMes('${cli.id}', '${ym}', this.value)">
+                    </div>`;
+            }).join('');
+
             return `
-                <div class="mes-input-card" style="${esUltimos12 ? 'border-left: 3px solid var(--primary);' : ''}">
-                    <label>
-                        <span>${formatearMesCorto(ym)}</span>
-                        <small style="color:var(--muted)">${esUltimos12 ? 'Últ. 12m' : 'Ant. 12m'}</small>
-                    </label>
-                    <input type="number" step="0.01" placeholder="0,00" value="${val}"
-                        onchange="actualizarFacturacionMes('${cli.id}', '${ym}', this.value)">
+                <div style="border: 1px solid ${esActual ? 'var(--primary)' : 'var(--border)'}; border-radius: 10px; padding: 14px; margin-bottom: 14px; background: ${esActual ? '#f8fafc' : 'white'};">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                        <strong style="font-size:14px; color:${esActual ? 'var(--primary)' : 'var(--text)'};">${tanda.titulo} ${esActual ? '(Semestre en curso)' : ''}</strong>
+                        <span class="cat-pill">Subtotal: ${formatearMonedaDecimales(subtotalTanda)}</span>
+                    </div>
+                    <div class="grid-24-meses" style="margin-top:0;">${inputsTanda}</div>
                 </div>`;
         }).join('');
 
         bloque24MesesHTML = `
             <div class="arca-card">
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-                    <h3 style="font-size:16px;">📊 Facturación Mensual (Últimos 24 Meses)</h3>
-                    <small style="color:var(--muted);">Los cambios recalculan los topes y semestres al instante</small>
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                    <h3 style="font-size:16px;">📊 Facturación por Tandas Semestrales (4 Semestres)</h3>
+                    <small style="color:var(--muted);">Se desplazan automáticamente por semestre calendario (Ene-Jun / Jul-Dic)</small>
                 </div>
-                <div class="grid-24-meses">${inputs24HTML}</div>
+                ${tandasHTML}
             </div>`;
     }
 
@@ -823,7 +846,6 @@ function renderizarDetalleCliente() {
                 <button class="btn btn-sm btn-outline" onclick="editarCliente('${cli.id}')">✏️ Editar Ficha / Obligaciones</button>
             </div>
         </div>
-
         ${bloqueRIHTML}
         ${bloqueMonoCMHTML}
         ${renderizarBloqueAPR(cli, periodoActivo)}
