@@ -1374,7 +1374,7 @@ function calcularLiquidacionIVA(d) {
     const totalCompras = totalNetoCompras + creditoFiscal;
 
 
-    const beneficioRed = debitoFiscal * ((Number(d.reduccionIvaPct) || 0) / 100);
+    const beneficioRed = (debitoFiscal - creditoFiscal) * ((Number(d.reduccionIvaPct) || 0) / 100);
     const subtotalTecnico = debitoFiscal - creditoFiscal - beneficioRed;
     const saldoTecnicoFinal = subtotalTecnico - (Number(d.saldoTecAnterior) || 0);
 
