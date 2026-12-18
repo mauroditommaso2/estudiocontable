@@ -879,8 +879,9 @@ function renderizarDetalleCliente() {
                 <button class="btn btn-sm btn-outline" onclick="copiarTexto(document.getElementById('notasDetalle_${cli.id}').value)">📋 Copiar Nota</button>
             </div>
             <textarea id="notasDetalle_${cli.id}" rows="2" placeholder="Escribí acá leyendas para facturas, datos de obras sociales, CBU o recordatorios..."
+                oninput="autoAjustarAltura(this)"
                 onchange="updNotasDetalleCliente('${cli.id}', this.value)"
-                style="width:100%; padding:8px 10px; border:1px solid var(--border); border-radius:8px; font-size:13px; resize:vertical;">${cli.notas || ''}</textarea>
+                style="width:100%; padding:8px 10px; border:1px solid var(--border); border-radius:8px; font-size:13px; overflow:hidden; resize:none;">${cli.notas || ''}</textarea>
         </div>
 
         ${bloqueRIHTML}
@@ -890,6 +891,8 @@ function renderizarDetalleCliente() {
         ${renderizarBloqueDomestica(cli, periodoActivo)}
         ${bloque24MesesHTML}
     `;
+        autoAjustarAltura(document.getElementById(`notasDetalle_${cli.id}`));
+
 }
 
 function toggleCategoriaMono() {
@@ -2116,4 +2119,9 @@ function updNotasDetalleCliente(clienteId, texto) {
     guardarDatos();
     renderizarPadron();
     mostrarToast('📝 Notas guardadas');
+}
+function autoAjustarAltura(el) {
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = el.scrollHeight + 'px';
 }
