@@ -873,6 +873,16 @@ function renderizarDetalleCliente() {
                 <button class="btn btn-sm btn-outline" onclick="editarCliente('${cli.id}')">✏️ Editar Ficha / Obligaciones</button>
             </div>
         </div>
+        <div class="arca-card" style="padding:14px 24px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <strong style="font-size:13px; color:#334155;">📝 Notas / Leyendas para Facturación</strong>
+                <button class="btn btn-sm btn-outline" onclick="copiarTexto(document.getElementById('notasDetalle_${cli.id}').value)">📋 Copiar Nota</button>
+            </div>
+            <textarea id="notasDetalle_${cli.id}" rows="2" placeholder="Escribí acá leyendas para facturas, datos de obras sociales, CBU o recordatorios..."
+                onchange="updNotasDetalleCliente('${cli.id}', this.value)"
+                style="width:100%; padding:8px 10px; border:1px solid var(--border); border-radius:8px; font-size:13px; resize:vertical;">${cli.notas || ''}</textarea>
+        </div>
+
         ${bloqueRIHTML}
         ${bloqueMonoCMHTML}
         ${renderizarBloqueAPR(cli, periodoActivo)}
@@ -2098,4 +2108,12 @@ function guardarModulosGanancias(e) {
     cerrarModal('modalGananciasMod');
     renderizarTodo();
     mostrarToast('📐 Módulos de Ganancias actualizados');
+}
+function updNotasDetalleCliente(clienteId, texto) {
+    const cli = db.clientes.find(c => c.id === clienteId);
+    if (!cli) return;
+    cli.notas = texto;
+    guardarDatos();
+    renderizarPadron();
+    mostrarToast('📝 Notas guardadas');
 }
