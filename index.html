@@ -93,6 +93,7 @@
                     <option value="deuda">Con saldo pendiente</option>
                     <option value="pagado">Pagados</option>
                 </select>
+                <button class="btn btn-outline" onclick="configurarValorModulo()">📐 Módulo CPCE: <strong id="lblValorModulo">$ 0</strong></button>
                 <button class="btn btn-secondary" onclick="actualizarHonorariosMasivo()">📈 Ajuste % Masivo</button>
             </div>
             <div class="table-wrapper">
@@ -288,6 +289,37 @@
         </div>
     </div>
 
+    <!-- MODAL HONORARIOS GANANCIAS (MÓDULOS CPCE) -->
+    <div id="modalGananciasMod" class="modal">
+        <div class="modal-content modal-sm">
+            <div class="modal-header">
+                <h2 id="modalGanTitulo">Honorarios Ganancias (Módulos)</h2>
+                <button class="close-btn" onclick="cerrarModal('modalGananciasMod')">&times;</button>
+            </div>
+            <form onsubmit="guardarModulosGanancias(event)">
+                <input type="hidden" id="ganClienteId">
+                <div id="infoGananciasResumen" style="background:#eff6ff; color:#1e3a8a; padding:10px; border-radius:8px; font-size:12px; margin-bottom:12px;"></div>
+                <div class="form-group">
+                    <label>Total Módulos Pactados (DDJJ Ganancias)</label>
+                    <input type="number" id="ganModulosPactados" min="0" step="0.5" required>
+                </div>
+                <div class="form-group">
+                    <label>Total Módulos Ya Pagados (Acumulado)</label>
+                    <input type="number" id="ganModulosPagados" min="0" step="0.5" required>
+                </div>
+                <div class="form-group">
+                    <label>➕ Sumar Nuevo Pago de Hoy (en Módulos)</label>
+                    <input type="number" id="ganSumarPagoMod" min="0" step="0.5" value="0" placeholder="Ej: 10">
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline" onclick="cerrarModal('modalGananciasMod')">Cancelar</button>
+                    <button type="submit" class="btn btn-primary">Guardar Módulos</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    
     <div id="toast" class="toast"></div>
     <script src="app.js"></script>
 </body>
