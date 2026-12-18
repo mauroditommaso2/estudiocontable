@@ -1321,7 +1321,7 @@ function getDatosRI(cli, periodo) {
             vta_ri_105: 0, vta_cf_105: 0,
             vta_exento: 0,
             // Compras Netas
-            cmp_21: 0, cmp_105: 0,
+            cmp_27: 0, cmp_21: 0, cmp_105: 0,
             cmp_exento: 0, cmp_nograv: 0,
             // Saldos y Retenciones IVA
             reduccionIvaPct: 0,
@@ -1365,12 +1365,14 @@ function calcularLiquidacionIVA(d) {
     const debitoFiscal = iva_ri_21 + iva_cf_21 + iva_ri_105 + iva_cf_105;
     const totalVentas = totalNetoVentas + debitoFiscal;
 
+    const iva_cmp_27 = (Number(d.cmp_27) || 0) * 0.27;
     const iva_cmp_21 = (Number(d.cmp_21) || 0) * 0.21;
     const iva_cmp_105 = (Number(d.cmp_105) || 0) * 0.105;
-    const totalNetoCompras = (Number(d.cmp_21) || 0) + (Number(d.cmp_105) || 0) +
+    const totalNetoCompras = (Number(d.cmp_27) || 0) + (Number(d.cmp_21) || 0) + (Number(d.cmp_105) || 0) +
                              (Number(d.cmp_exento) || 0) + (Number(d.cmp_nograv) || 0);
-    const creditoFiscal = iva_cmp_21 + iva_cmp_105;
+    const creditoFiscal = iva_cmp_27 + iva_cmp_21 + iva_cmp_105;
     const totalCompras = totalNetoCompras + creditoFiscal;
+
 
     const beneficioRed = debitoFiscal * ((Number(d.reduccionIvaPct) || 0) / 100);
     const subtotalTecnico = debitoFiscal - creditoFiscal - beneficioRed;
@@ -1388,7 +1390,7 @@ function calcularLiquidacionIVA(d) {
     return {
         iva_ri_21, iva_cf_21, iva_ri_105, iva_cf_105,
         totalNetoVentas, debitoFiscal, totalVentas,
-        iva_cmp_21, iva_cmp_105, totalNetoCompras, creditoFiscal, totalCompras,
+        iva_cmp_27, iva_cmp_21, iva_cmp_105, totalNetoCompras, creditoFiscal, totalCompras,
         beneficioRed, subtotalTecnico, saldoTecnicoFinal,
         nuevoSaldoTecnicoFavor, tecnicoAPagar,
         subtotalLd, totalAPagarIva, nuevoSaldoLdFavor
@@ -1478,12 +1480,14 @@ function renderizarBloqueRI(cli, periodo) {
                         <tr><th>Compras</th><th class="num">Neto</th><th class="num">IVA</th><th class="num">Total</th></tr>
                     </thead>
                     <tbody>
+                        <tr><td>27%</td><td><input type="number" step="0.01" value="${d.cmp_27 || ''}" placeholder="0,00" onchange="updRI('${cli.id}', 'cmp_27', this.value)"></td><td class="num">${formatearMonedaDecimales(c.iva_cmp_27)}</td><td class="num">${formatearMonedaDecimales((Number(d.cmp_27)||0) + c.iva_cmp_27)}</td></tr>
                         <tr><td>21%</td><td><input type="number" step="0.01" value="${d.cmp_21 || ''}" placeholder="0,00" onchange="updRI('${cli.id}', 'cmp_21', this.value)"></td><td class="num">${formatearMonedaDecimales(c.iva_cmp_21)}</td><td class="num">${formatearMonedaDecimales((Number(d.cmp_21)||0) + c.iva_cmp_21)}</td></tr>
                         <tr><td>10,50%</td><td><input type="number" step="0.01" value="${d.cmp_105 || ''}" placeholder="0,00" onchange="updRI('${cli.id}', 'cmp_105', this.value)"></td><td class="num">${formatearMonedaDecimales(c.iva_cmp_105)}</td><td class="num">${formatearMonedaDecimales((Number(d.cmp_105)||0) + c.iva_cmp_105)}</td></tr>
                         <tr><td>Exento</td><td><input type="number" step="0.01" value="${d.cmp_exento || ''}" placeholder="0,00" onchange="updRI('${cli.id}', 'cmp_exento', this.value)"></td><td class="num">$ 0,00</td><td class="num">${formatearMonedaDecimales(d.cmp_exento)}</td></tr>
                         <tr><td>No Gravado</td><td><input type="number" step="0.01" value="${d.cmp_nograv || ''}" placeholder="0,00" onchange="updRI('${cli.id}', 'cmp_nograv', this.value)"></td><td class="num">$ 0,00</td><td class="num">${formatearMonedaDecimales(d.cmp_nograv)}</td></tr>
                         <tr class="tax-row-total"><td>Total Compras</td><td class="num">${formatearMonedaDecimales(c.totalNetoCompras)}</td><td class="num">${formatearMonedaDecimales(c.creditoFiscal)}</td><td class="num">${formatearMonedaDecimales(c.totalCompras)}</td></tr>
                     </tbody>
+
                 </table>
 
                 <!-- LIQUIDACIÓN SALDO TÉCNICO Y LD -->
