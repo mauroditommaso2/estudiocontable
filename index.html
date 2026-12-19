@@ -38,7 +38,9 @@
         <button class="tab-btn" onclick="cambiarVista('clientes', this)">👥 Padrón y Claves</button>
         <button class="tab-btn" onclick="cambiarVista('honorarios', this)">💰 Cobro de Honorarios</button>
         <button class="tab-btn" id="tab-detalle-btn" onclick="cambiarVista('detalle', this)">🔍 Detalle Cliente</button>
+        <button class="tab-btn" onclick="cambiarVista('aumentos', this)">📈 Aumentos</button>
     </nav>
+
 
     <main class="container">
         <!-- VISTA 1: TABLERO MENSUAL -->
@@ -127,6 +129,22 @@
             </div>
             <div id="contenido-detalle"></div>
         </section>
+        
+        <!-- VISTA 5: CALCULADORA Y SIMULADOR DE AUMENTOS -->
+        <section id="vista-aumentos" class="vista">
+            <div class="toolbar" style="justify-content: space-between; align-items: center;">
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button class="btn btn-primary" id="btnSubAum_clientes" onclick="cambiarSubAumento('clientes')">1️⃣ Honorarios Clientes</button>
+                    <button class="btn btn-outline" id="btnSubAum_lucas" onclick="cambiarSubAumento('lucas')">2️⃣ Lucas Gonzalo (Gym)</button>
+                    <button class="btn btn-outline" id="btnSubAum_lujan" onclick="cambiarSubAumento('lujan')">3️⃣ Luján Cerezo (Gym/Running)</button>
+                    <button class="btn btn-outline" id="btnSubAum_alquiler" onclick="cambiarSubAumento('alquiler')">4️⃣ Alquiler Depto</button>
+                </div>
+            </div>
+            <div id="contenido-aumentos"></div>
+        </section>
+
+
+       
     </main>
     <!-- MODAL ALTA / EDICIÓN DE CLIENTE -->
     <div id="modalCliente" class="modal">
