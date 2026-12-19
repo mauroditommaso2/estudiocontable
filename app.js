@@ -119,6 +119,8 @@ function renderizarTodo() {
     renderizarHonorarios(periodo);
     actualizarSelectorDetalle();
     if (clienteDetalleId) renderizarDetalleCliente();
+    if (typeof renderizarAumentos === 'function') renderizarAumentos();
+
 }
 
 function actualizarKPIs(periodo) {
@@ -2236,4 +2238,646 @@ function renderizarBloqueIIBBLocal(cli, periodo) {
                 </table>
             </div>
         </div>`;
+}
+
+// ==========================================
+// SOLAPA 5: SIMULADOR Y GESTIÓN DE AUMENTOS
+// ==========================================
+let subAumentoActivo = 'clientes'; // 'clientes' | 'lucas' | 'lujan' | 'alquiler'
+let borradorAumentosClientes = {}; // Guarda los ajustes temporales antes de aplicar
+
+function cambiarSubAumento(sub) {
+    subAumentoActivo = sub;
+    ['clientes', 'lucas', 'lujan', 'alquiler'].forEach(k => {
+        const btn = document.getElementById('btnSubAum_' + k);
+        if (btn) {
+            btn.className = (k === sub) ? 'btn btn-primary' : 'btn btn-outline';
+        }
+    });
+    renderizarAumentos();
+}
+
+function renderizarAumentos() {
+    const cont = document.getElementById('contenido-aumentos');
+    if (!cont) return;
+
+    if (subAumentoActivo === 'clientes') {
+        renderizarAumentoClientes(cont);
+    } else if (subAumentoActivo === 'lucas') {
+        renderizarAumentoLucas(cont);
+    } else if (subAumentoActivo === 'lujan') {
+        renderizarAumentoLujan(cont);
+    } else if (subAumentoActivo === 'alquiler') {
+        renderizarAumentoAlquiler(cont);
+    }
+}
+
+// ------------------------------------------
+// 1) HONORARIOS CLIENTES (POR % O IMPORTE REDONDEADO)
+// ------------------------------------------
+function renderizarAumentoClientes(cont) {
+    const periodo = getPeriodoActivo();
+    asegurarPeriodo(periodo);
+    const pClientes = db.periodos[periodo]?.clientes || {};
+
+    let totalActual = 0;
+    let totalNuevo = 0;
+
+    const filas = db.clientes.map(cli => {
+        const reg = pClientes[cli.id];
+        const actual = reg ? (Number(reg.cobro.pactado) || Number(cli.honorario) || 0) : (Number(cli.honorario) || 0);
+        if (borradorAumentosClientes[cli.id] === undefined) {
+            borradorAumentosClientes[cli.id] = actual;
+        }
+        const nuevo = Number(borradorAumentosClientes[cli.id]) || 0;
+        const pctReal = actual > 0 ? (((nuevo - actual) / actual) * 100) : 0;
+
+        totalActual += actual;
+        totalNuevo += nuevo;
+
+        return `
+            <tr>
+                <td>
+                    <strong>${cli.nombre}</strong><br>
+                    <small style="color:var(--muted)">${cli.iva}${cli.iva === 'Monotributo' ? ' Cat. ' + (cli.categoriaMono || 'A') : ''}</small>
+                </td>
+                <td class="num">${formatearMoneda(actual)}</td>
+                <td style="width:120px;">
+                    <input type="number" step="0.5" value="${pctReal !== 0 ? pctReal.toFixed(1) : ''}" placeholder="0 %"
+                        onchange="simularPctCliente('${cli.id}', ${actual}, this.value)">
+                </td>
+                <td style="width:160px;">
+                    <input type="number" step="100" value="${nuevo}"
+                        onchange="simularMontoCliente('${cli.id}', this.value)">
+                </td>
+                <td class="num" style="font-weight:700; color:${nuevo > actual ? 'var(--success)' : 'var(--muted)'};">
+                    ${nuevo > actual ? '+' + formatearMoneda(nuevo - actual) : '$ 0'}
+                </td>
+            </tr>`;
+    }).join('');
+
+    const diffTotal = totalNuevo - totalActual;
+    const pctGlobal = totalActual > 0 ? ((diffTotal / totalActual) * 100).toFixed(1) : '0.0';
+
+    cont.innerHTML = `
+        <div class="arca-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+                <div>
+                    <h3 style="font-size:16px;">💼 Ajuste Individual de Honorarios — Período ${formatearMesCorto(periodo)}</h3>
+                    <small class="card-meta">Podés ingresar un % de suba o escribir directo el nuevo importe redondeado en la columna celeste</small>
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button class="btn btn-sm btn-outline" onclick="aplicarPctTodosBorrador()">⚡ Aplicar % a todos</button>
+                    <button class="btn btn-sm btn-outline" onclick="reiniciarBorradorClientes()">↺ Resetear</button>
+                    <button class="btn btn-sm btn-primary" onclick="confirmarAumentosClientes()">✅ Confirmar y Guardar en ${formatearMesCorto(periodo)}</button>
+                </div>
+            </div>
+
+            <div style="overflow-x:auto;">
+                <table class="tax-table">
+                    <thead>
+                        <tr>
+                            <th>Cliente</th>
+                            <th class="num">Honorario Actual (${formatearMesCorto(periodo)})</th>
+                            <th class="num">% Aumento</th>
+                            <th class="num">Nuevo Honorario ($)</th>
+                            <th class="num">Diferencia</th>
+                        </tr>
+                    </thead>
+                    <tbody>${filas}</tbody>
+                    <tfoot>
+                        <tr class="tax-row-total">
+                            <td>TOTAL CARTERA (${db.clientes.length} clientes)</td>
+                            <td class="num">${formatearMoneda(totalActual)}</td>
+                            <td class="num">+${pctGlobal}%</td>
+                            <td class="num" style="color:var(--primary);">${formatearMoneda(totalNuevo)}</td>
+                            <td class="num" style="color:var(--success);">+${formatearMoneda(diffTotal)}</td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+        </div>`;
+}
+
+function simularPctCliente(clienteId, actual, pctStr) {
+    const pct = parseFloat(pctStr) || 0;
+    const calc = Math.round((actual * (1 + pct / 100)) / 100) * 100;
+    borradorAumentosClientes[clienteId] = calc;
+    renderizarAumentos();
+}
+
+function simularMontoCliente(clienteId, montoStr) {
+    borradorAumentosClientes[clienteId] = parseFloat(montoStr) || 0;
+    renderizarAumentos();
+}
+
+function aplicarPctTodosBorrador() {
+    const pctStr = prompt('Ingresá el % de aumento para simular en todos los clientes (luego podés redondear cada uno):');
+    if (!pctStr || isNaN(pctStr)) return;
+    const pct = parseFloat(pctStr);
+    const periodo = getPeriodoActivo();
+    const pClientes = db.periodos[periodo]?.clientes || {};
+
+    db.clientes.forEach(cli => {
+        const actual = pClientes[cli.id]?.cobro.pactado ?? cli.honorario ?? 0;
+        borradorAumentosClientes[cli.id] = Math.round((Number(actual) * (1 + pct / 100)) / 100) * 100;
+    });
+    renderizarAumentos();
+}
+
+function reiniciarBorradorClientes() {
+    borradorAumentosClientes = {};
+    renderizarAumentos();
+}
+
+function confirmarAumentosClientes() {
+    const periodo = getPeriodoActivo();
+    if (!confirm(`¿Confirmás actualizar los honorarios pactados en ${formatearMesCorto(periodo)} y como abono base de cada cliente?`)) return;
+
+    db.clientes.forEach(cli => {
+        if (borradorAumentosClientes[cli.id] !== undefined) {
+            const nuevo = Number(borradorAumentosClientes[cli.id]) || 0;
+            cli.honorario = nuevo;
+            if (db.periodos[periodo]?.clientes[cli.id]) {
+                db.periodos[periodo].clientes[cli.id].cobro.pactado = nuevo;
+            }
+        }
+    });
+    borradorAumentosClientes = {};
+    guardarDatos();
+    renderizarTodo();
+    mostrarToast(`✅ Honorarios actualizados en ${formatearMesCorto(periodo)}`);
+}
+// ------------------------------------------
+// 2) LUCAS GONZALO (GIMNASIO: INFLACIÓN + ALQUILER + COMPETENCIA)
+// ------------------------------------------
+function getDatosLucas() {
+    if (!db.aumentosLucas) {
+        db.aumentosLucas = {
+            alquilerAnterior: 800000,
+            alquilerActual: 1000000,
+            mesesInflacion: [
+                { mes: 'Mes 1', pct: 1.9 },
+                { mes: 'Mes 2', pct: 2.1 },
+                { mes: 'Mes 3', pct: 2.3 },
+                { mes: 'Mes 4', pct: 2.5 }
+            ],
+            planes: [
+                { nombre: '2 veces por semana', actual: 26000, competencia: 32000, nuevoRedondeado: 28000 },
+                { nombre: '3 veces por semana', actual: 30000, competencia: 38000, nuevoRedondeado: 33000 }
+            ]
+        };
+    }
+    return db.aumentosLucas;
+}
+
+function renderizarAumentoLucas(cont) {
+    const d = getDatosLucas();
+
+    // Cálculo factor inflación compuesta
+    let factorInf = 1;
+    (d.mesesInflacion || []).forEach(m => {
+        factorInf *= (1 + ((Number(m.pct) || 0) / 100));
+    });
+    const pctInfAcum = (factorInf - 1) * 100;
+
+    // Cálculo variación alquiler
+    const alqAnt = Number(d.alquilerAnterior) || 0;
+    const alqAct = Number(d.alquilerActual) || 0;
+    const factorAlq = alqAnt > 0 ? (alqAct / alqAnt) : 1;
+    const pctAlq = (factorAlq - 1) * 100;
+
+    const filasInf = (d.mesesInflacion || []).map((m, i) => `
+        <tr>
+            <td><input type="text" class="txt-left" value="${m.mes}" onchange="updLucasInf(${i}, 'mes', this.value)"></td>
+            <td><input type="number" step="0.1" value="${m.pct}" onchange="updLucasInf(${i}, 'pct', this.value)"></td>
+            <td style="width:32px; text-align:center;"><button class="btn-danger-ghost" onclick="delLucasInf(${i})">&times;</button></td>
+        </tr>`).join('');
+
+    const filasPlanes = (d.planes || []).map((p, i) => {
+        const act = Number(p.actual) || 0;
+        const sugInf = act * factorInf;
+        const sugAlq = act * factorAlq;
+        const nuevo = Number(p.nuevoRedondeado) || 0;
+        const pctFinal = act > 0 ? (((nuevo - act) / act) * 100) : 0;
+
+        return `
+            <tr>
+                <td><input type="text" class="txt-left" value="${p.nombre}" onchange="updLucasPlan(${i}, 'nombre', this.value)"></td>
+                <td><input type="number" step="100" value="${act}" onchange="updLucasPlan(${i}, 'actual', this.value)"></td>
+                <td class="num" style="background:#f8fafc;">${formatearMoneda(sugInf)}</td>
+                <td class="num" style="background:#f8fafc;">${formatearMoneda(sugAlq)}</td>
+                <td><input type="number" step="100" value="${p.competencia || 0}" onchange="updLucasPlan(${i}, 'competencia', this.value)"></td>
+                <td><input type="number" step="100" value="${nuevo}" style="border-color:var(--primary);" onchange="updLucasPlan(${i}, 'nuevoRedondeado', this.value)"></td>
+                <td class="num" style="font-weight:700; color:var(--primary);">+${pctFinal.toFixed(1)}%</td>
+                <td style="text-align:center;"><button class="btn-danger-ghost" onclick="delLucasPlan(${i})">&times;</button></td>
+            </tr>`;
+    }).join('');
+
+    cont.innerHTML = `
+        <div class="arca-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+                <div>
+                    <h3 style="font-size:16px;">🏋️ Lucas Gonzalo — Simulador de Cuotas Gimnasio</h3>
+                    <small class="card-meta">Cruza Inflación Compuesta, Variación del Alquiler del Local y Precios de Competencia</small>
+                </div>
+                <button class="btn btn-sm btn-primary" onclick="consolidarPreciosLucas()">✅ Aplicar Nuevos Precios como Base</button>
+            </div>
+
+            <div class="dom-grid-2" style="margin-bottom:18px;">
+                <div style="border:1px solid var(--border); border-radius:10px; padding:12px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                        <strong style="font-size:13px;">1. Inflación del Período</strong>
+                        <button class="btn btn-sm btn-outline" onclick="addLucasInf()">+ Mes</button>
+                    </div>
+                    <table class="tax-table">
+                        <thead><tr><th>Mes</th><th class="num">Inflación (%)</th><th></th></tr></thead>
+                        <tbody>${filasInf}</tbody>
+                        <tfoot>
+                            <tr class="tax-row-highlight">
+                                <td>Inflación Compuesta Acumulada</td>
+                                <td class="num">+${pctInfAcum.toFixed(2)}%</td>
+                                <td></td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+
+                <div style="border:1px solid var(--border); border-radius:10px; padding:12px;">
+                    <strong style="font-size:13px; display:block; margin-bottom:8px;">2. Variación Alquiler del Local</strong>
+                    <table class="tax-table">
+                        <tr><th>Alquiler Anterior ($)</th><td><input type="number" step="1000" value="${alqAnt}" onchange="updLucasCampo('alquilerAnterior', this.value)"></td></tr>
+                        <tr><th>Alquiler Actual ($)</th><td><input type="number" step="1000" value="${alqAct}" onchange="updLucasCampo('alquilerActual', this.value)"></td></tr>
+                        <tr class="tax-row-highlight">
+                            <td>Variación Alquiler</td>
+                            <td class="num">${pctAlq >= 0 ? '+' : ''}${pctAlq.toFixed(2)}%</td>
+                        </tr>
+                    </table>
+                </div>
+            </div>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <strong style="font-size:14px;">3. Comparativa de Planes y Definición de Tarifas</strong>
+                <button class="btn btn-sm btn-outline" onclick="addLucasPlan()">+ Agregar Plan</button>
+            </div>
+            <div style="overflow-x:auto;">
+                <table class="tax-table">
+                    <thead>
+                        <tr>
+                            <th>Plan / Actividad</th>
+                            <th class="num">Precio Actual</th>
+                            <th class="num">Sug. Inflación (+${pctInfAcum.toFixed(1)}%)</th>
+                            <th class="num">Sug. Alquiler (+${pctAlq.toFixed(1)}%)</th>
+                            <th class="num">Competencia</th>
+                            <th class="num">Nuevo Precio Final ($)</th>
+                            <th class="num">% Suba Real</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>${filasPlanes}</tbody>
+                </table>
+            </div>
+        </div>`;
+}
+
+function updLucasCampo(campo, val) {
+    getDatosLucas()[campo] = parseFloat(val) || 0;
+    guardarDatos();
+    renderizarAumentos();
+}
+function updLucasInf(i, campo, val) {
+    getDatosLucas().mesesInflacion[i][campo] = campo === 'mes' ? val : (parseFloat(val) || 0);
+    guardarDatos();
+    renderizarAumentos();
+}
+function addLucasInf() {
+    const d = getDatosLucas();
+    d.mesesInflacion.push({ mes: 'Mes ' + (d.mesesInflacion.length + 1), pct: 0 });
+    guardarDatos();
+    renderizarAumentos();
+}
+function delLucasInf(i) {
+    getDatosLucas().mesesInflacion.splice(i, 1);
+    guardarDatos();
+    renderizarAumentos();
+}
+function updLucasPlan(i, campo, val) {
+    getDatosLucas().planes[i][campo] = campo === 'nombre' ? val : (parseFloat(val) || 0);
+    guardarDatos();
+    renderizarAumentos();
+}
+function addLucasPlan() {
+    getDatosLucas().planes.push({ nombre: 'Nuevo Plan', actual: 0, competencia: 0, nuevoRedondeado: 0 });
+    guardarDatos();
+    renderizarAumentos();
+}
+function delLucasPlan(i) {
+    getDatosLucas().planes.splice(i, 1);
+    guardarDatos();
+    renderizarAumentos();
+}
+function consolidarPreciosLucas() {
+    if (!confirm('¿Pasar los "Nuevos Precios Finales" como Precio Actual base para el próximo aumento?')) return;
+    getDatosLucas().planes.forEach(p => { p.actual = Number(p.nuevoRedondeado) || 0; });
+    guardarDatos();
+    renderizarAumentos();
+    mostrarToast('✅ Tarifas de Lucas Gonzalo actualizadas como base');
+}
+// ------------------------------------------
+// 3) LUJÁN CEREZO (GYM / RUNNING + HORA PROFE POR INFLACIÓN)
+// ------------------------------------------
+function getDatosLujan() {
+    if (!db.aumentosLujan) {
+        db.aumentosLujan = {
+            mesesInflacion: [
+                { mes: 'Junio', pct: 1.6 },
+                { mes: 'Julio', pct: 1.9 },
+                { mes: 'Agosto', pct: 1.9 },
+                { mes: 'Septiembre', pct: 2.1 }
+            ],
+            actividades: [
+                { nombre: '2 veces por semana', actual: 26000, redondeado: 28000 },
+                { nombre: '3 veces por semana', actual: 30000, redondeado: 32500 },
+                { nombre: 'Running', actual: 16500, redondeado: 18000 }
+            ],
+            horaProfeActual: 6200,
+            horaProfeRedondeada: 6700
+        };
+    }
+    return db.aumentosLujan;
+}
+
+function renderizarAumentoLujan(cont) {
+    const d = getDatosLujan();
+
+    let factorInf = 1;
+    (d.mesesInflacion || []).forEach(m => {
+        factorInf *= (1 + ((Number(m.pct) || 0) / 100));
+    });
+    const pctInfAcum = (factorInf - 1) * 100;
+
+    const filasInf = (d.mesesInflacion || []).map((m, i) => `
+        <tr>
+            <td><input type="text" class="txt-left" value="${m.mes}" onchange="updLujanInf(${i}, 'mes', this.value)"></td>
+            <td><input type="number" step="0.1" value="${m.pct}" onchange="updLujanInf(${i}, 'pct', this.value)"></td>
+            <td style="width:32px; text-align:center;"><button class="btn-danger-ghost" onclick="delLujanInf(${i})">&times;</button></td>
+        </tr>`).join('');
+
+    const filasAct = (d.actividades || []).map((a, i) => {
+        const act = Number(a.actual) || 0;
+        const exacto = act * factorInf;
+        const red = Number(a.redondeado) || 0;
+        const pctReal = act > 0 ? (((red - act) / act) * 100) : 0;
+
+        return `
+            <tr>
+                <td><input type="text" class="txt-left" value="${a.nombre}" onchange="updLujanAct(${i}, 'nombre', this.value)"></td>
+                <td><input type="number" step="100" value="${act}" onchange="updLujanAct(${i}, 'actual', this.value)"></td>
+                <td class="num" style="background:#f8fafc;">${formatearMonedaDecimales(exacto)}</td>
+                <td><input type="number" step="100" value="${red}" style="border-color:var(--primary);" onchange="updLujanAct(${i}, 'redondeado', this.value)"></td>
+                <td class="num" style="font-weight:700; color:var(--primary);">+${pctReal.toFixed(1)}%</td>
+                <td style="text-align:center;"><button class="btn-danger-ghost" onclick="delLujanAct(${i})">&times;</button></td>
+            </tr>`;
+    }).join('');
+
+    const hpAct = Number(d.horaProfeActual) || 0;
+    const hpExacta = hpAct * factorInf;
+    const hpRed = Number(d.horaProfeRedondeada) || 0;
+    const hpPctReal = hpAct > 0 ? (((hpRed - hpAct) / hpAct) * 100) : 0;
+
+    cont.innerHTML = `
+        <div class="arca-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+                <div>
+                    <h3 style="font-size:16px;">🏃‍♀️ Luján Cerezo — Cuotas Alumnos y Valor Hora Profe</h3>
+                    <small class="card-meta">Ajuste por inflación compuesta del cuatrimestre tanto en cuotas como en honorarios de profes</small>
+                </div>
+                <button class="btn btn-sm btn-primary" onclick="consolidarPreciosLujan()">✅ Aplicar Nuevos Valores como Base</button>
+            </div>
+
+            <div class="dom-grid-2" style="margin-bottom:18px;">
+                <div style="border:1px solid var(--border); border-radius:10px; padding:12px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                        <strong style="font-size:13px;">1. Inflación Acumulada (4 Meses)</strong>
+                        <button class="btn btn-sm btn-outline" onclick="addLujanInf()">+ Mes</button>
+                    </div>
+                    <table class="tax-table">
+                        <thead><tr><th>Mes</th><th class="num">Inflación (%)</th><th></th></tr></thead>
+                        <tbody>${filasInf}</tbody>
+                        <tfoot>
+                            <tr class="tax-row-highlight">
+                                <td>Inflación Compuesta Acumulada</td>
+                                <td class="num">+${pctInfAcum.toFixed(2)}%</td>
+                                <td></td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+
+                <div style="border:1px solid var(--border); border-radius:10px; padding:12px;">
+                    <strong style="font-size:13px; display:block; margin-bottom:8px;">2. Valor Hora Profe (Sueldos / Colaboradores)</strong>
+                    <table class="tax-table">
+                        <tr><th>Valor Hora Actual ($)</th><td><input type="number" step="50" value="${hpAct}" onchange="updLujanCampo('horaProfeActual', this.value)"></td></tr>
+                        <tr><th>Exacto c/ Inflación (+${pctInfAcum.toFixed(2)}%)</th><td class="num" style="background:#f8fafc;"><strong>${formatearMonedaDecimales(hpExacta)}</strong></td></tr>
+                        <tr><th>Nuevo Valor Hora Redondeado ($)</th><td><input type="number" step="50" value="${hpRed}" style="border-color:var(--primary);" onchange="updLujanCampo('horaProfeRedondeada', this.value)"></td></tr>
+                        <tr class="tax-row-highlight">
+                            <td>Suba Real Hora Profe</td>
+                            <td class="num">+${hpPctReal.toFixed(1)}%</td>
+                        </tr>
+                    </table>
+                </div>
+            </div>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <strong style="font-size:14px;">3. Cuotas Alumnos (Gym y Running)</strong>
+                <button class="btn btn-sm btn-outline" onclick="addLujanAct()">+ Agregar Actividad</button>
+            </div>
+            <div style="overflow-x:auto;">
+                <table class="tax-table">
+                    <thead>
+                        <tr>
+                            <th>Actividad</th>
+                            <th class="num">Cuota Actual</th>
+                            <th class="num">Exacto c/ Inflación (+${pctInfAcum.toFixed(2)}%)</th>
+                            <th class="num">Nueva Cuota Redondeada ($)</th>
+                            <th class="num">% Suba Real</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>${filasAct}</tbody>
+                </table>
+            </div>
+        </div>`;
+}
+
+function updLujanCampo(campo, val) {
+    getDatosLujan()[campo] = parseFloat(val) || 0;
+    guardarDatos();
+    renderizarAumentos();
+}
+function updLujanInf(i, campo, val) {
+    getDatosLujan().mesesInflacion[i][campo] = campo === 'mes' ? val : (parseFloat(val) || 0);
+    guardarDatos();
+    renderizarAumentos();
+}
+function addLujanInf() {
+    const d = getDatosLujan();
+    d.mesesInflacion.push({ mes: 'Mes ' + (d.mesesInflacion.length + 1), pct: 0 });
+    guardarDatos();
+    renderizarAumentos();
+}
+function delLujanInf(i) {
+    getDatosLujan().mesesInflacion.splice(i, 1);
+    guardarDatos();
+    renderizarAumentos();
+}
+function updLujanAct(i, campo, val) {
+    getDatosLujan().actividades[i][campo] = campo === 'nombre' ? val : (parseFloat(val) || 0);
+    guardarDatos();
+    renderizarAumentos();
+}
+function addLujanAct() {
+    getDatosLujan().actividades.push({ nombre: 'Nueva Actividad', actual: 0, redondeado: 0 });
+    guardarDatos();
+    renderizarAumentos();
+}
+function delLujanAct(i) {
+    getDatosLujan().actividades.splice(i, 1);
+    guardarDatos();
+    renderizarAumentos();
+}
+function consolidarPreciosLujan() {
+    if (!confirm('¿Pasar los nuevos valores redondeados (cuotas y hora profe) como base actual para el próximo período?')) return;
+    const d = getDatosLujan();
+    d.actividades.forEach(a => { a.actual = Number(a.redondeado) || 0; });
+    d.horaProfeActual = Number(d.horaProfeRedondeada) || 0;
+    guardarDatos();
+    renderizarAumentos();
+    mostrarToast('✅ Valores de Luján Cerezo actualizados como base');
+}
+
+// ------------------------------------------
+// 4) ALQUILER DEPARTAMENTO (TRAMOS CUATRIMESTRALES POR INFLACIÓN)
+// ------------------------------------------
+function getDatosAlquiler() {
+    if (!db.aumentosAlquiler) {
+        db.aumentosAlquiler = {
+            tramos: [
+                {
+                    titulo: 'Tramo 1 (Jun – Sep -> Oct)',
+                    montoBase: 800000,
+                    meses: [
+                        { mes: 'Junio', pct: 1.6 },
+                        { mes: 'Julio', pct: 1.9 },
+                        { mes: 'Agosto', pct: 1.9 },
+                        { mes: 'Septiembre', pct: 2.1 }
+                    ],
+                    montoRedondeado: 862000
+                }
+            ]
+        };
+    }
+    return db.aumentosAlquiler;
+}
+
+function renderizarAumentoAlquiler(cont) {
+    const d = getDatosAlquiler();
+
+    const tramosHTML = (d.tramos || []).map((t, tIdx) => {
+        let factor = 1;
+        const filasMeses = (t.meses || []).map((m, mIdx) => {
+            factor *= (1 + ((Number(m.pct) || 0) / 100));
+            return `
+                <tr>
+                    <td><input type="text" class="txt-left" value="${m.mes}" onchange="updAlqMes(${tIdx}, ${mIdx}, 'mes', this.value)"></td>
+                    <td><input type="number" step="0.1" value="${m.pct}" onchange="updAlqMes(${tIdx}, ${mIdx}, 'pct', this.value)"></td>
+                </tr>`;
+        }).join('');
+
+        const pctAcum = (factor - 1) * 100;
+        const base = Number(t.montoBase) || 0;
+        const exacto = base * factor;
+        const redondeado = Number(t.montoRedondeado) || 0;
+
+        return `
+            <div style="border:1px solid var(--border); border-radius:12px; padding:16px; margin-bottom:16px; background:white;">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+                    <input type="text" value="${t.titulo}" onchange="updAlqTramo(${tIdx}, 'titulo', this.value)"
+                        style="font-size:15px; font-weight:700; border:1px solid var(--border); border-radius:6px; padding:5px 10px; min-width:260px;">
+                    <button class="btn btn-sm btn-danger-ghost" onclick="delAlqTramo(${tIdx})">🗑️ Eliminar Tramo</button>
+                </div>
+
+                <div class="dom-grid-2">
+                    <table class="tax-table">
+                        <thead><tr><th>Mes del Cuatrimestre</th><th class="num">Inflación (%)</th></tr></thead>
+                        <tbody>${filasMeses}</tbody>
+                        <tfoot>
+                            <tr class="tax-row-highlight">
+                                <td>Inflación Compuesta Acumulada</td>
+                                <td class="num">+${pctAcum.toFixed(2)}%</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+
+                    <table class="tax-table">
+                        <tr><th>Alquiler Base del Tramo ($)</th><td><input type="number" step="100" value="${base}" onchange="updAlqTramo(${tIdx}, 'montoBase', this.value)"></td></tr>
+                        <tr><th>Nuevo Alquiler Exacto</th><td class="num" style="background:#f8fafc;"><strong>${formatearMonedaDecimales(exacto)}</strong></td></tr>
+                        <tr><th>Nuevo Alquiler Redondeado ($)</th><td><input type="number" step="500" value="${redondeado}" style="border-color:var(--primary);" onchange="updAlqTramo(${tIdx}, 'montoRedondeado', this.value)"></td></tr>
+                        <tr class="tax-row-success">
+                            <td>Diferencia Mensual</td>
+                            <td class="num">+${formatearMoneda(redondeado - base)}</td>
+                        </tr>
+                    </table>
+                </div>
+            </div>`;
+    }).join('');
+
+    cont.innerHTML = `
+        <div class="arca-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+                <div>
+                    <h3 style="font-size:16px;">🏢 Alquiler Departamento — Actualización cada 4 Meses</h3>
+                    <small class="card-meta">Calcula la inflación compuesta del cuatrimestre y arrastra el monto redondeado al tramo siguiente</small>
+                </div>
+                <button class="btn btn-sm btn-primary" onclick="agregarSiguienteTramoAlquiler()">+ Crear Siguiente Cuatrimestre</button>
+            </div>
+            ${tramosHTML}
+        </div>`;
+}
+
+function updAlqTramo(tIdx, campo, val) {
+    getDatosAlquiler().tramos[tIdx][campo] = campo === 'titulo' ? val : (parseFloat(val) || 0);
+    guardarDatos();
+    renderizarAumentos();
+}
+function updAlqMes(tIdx, mIdx, campo, val) {
+    getDatosAlquiler().tramos[tIdx].meses[mIdx][campo] = campo === 'mes' ? val : (parseFloat(val) || 0);
+    guardarDatos();
+    renderizarAumentos();
+}
+function delAlqTramo(tIdx) {
+    if (!confirm('¿Eliminar este tramo del historial?')) return;
+    getDatosAlquiler().tramos.splice(tIdx, 1);
+    guardarDatos();
+    renderizarAumentos();
+}
+function agregarSiguienteTramoAlquiler() {
+    const d = getDatosAlquiler();
+    const ultimo = d.tramos[d.tramos.length - 1];
+    const nuevaBase = ultimo ? (Number(ultimo.montoRedondeado) || Number(ultimo.montoBase) || 0) : 0;
+
+    d.tramos.push({
+        titulo: `Tramo ${d.tramos.length + 1} (Siguiente Cuatrimestre)`,
+        montoBase: nuevaBase,
+        meses: [
+            { mes: 'Mes 1', pct: 0 },
+            { mes: 'Mes 2', pct: 0 },
+            { mes: 'Mes 3', pct: 0 },
+            { mes: 'Mes 4', pct: 0 }
+        ],
+        montoRedondeado: nuevaBase
+    });
+    guardarDatos();
+    renderizarAumentos();
+    mostrarToast('🏢 Nuevo tramo creado tomando el último valor redondeado');
 }
