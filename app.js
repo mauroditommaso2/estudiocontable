@@ -8,7 +8,8 @@ const PLANTILLAS_TAREAS = {
     cm: ['Liquidar Coeficientes / SIFERE CM', 'Presentar DDJJ CM y Enviar VEP'],
     tasa_muni: ['Controlar / Enviar Tasa Municipal - APR'],
     domestica: ['Liquidar Recibo Empleada Doméstica', 'Generar y Enviar VEP Doméstica'],
-    sueldos: ['Liquidar Recibos de Sueldo', 'Presentar F.931 y Enviar VEP']
+    sueldos: ['Liquidar Recibos de Sueldo', 'Presentar F.931 y Enviar VEP'],
+    facturas: ['Hacer facturas antes del 10'],
 };
 
 let db = { clientes: [], periodos: {} };
