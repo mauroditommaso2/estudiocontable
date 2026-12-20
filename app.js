@@ -63,6 +63,7 @@ function copiarTexto(texto) {
     navigator.clipboard.writeText(texto);
     mostrarToast('📋 Copiado: ' + texto);
 }
+
 function asegurarPeriodo(periodo) {
     if (!db.periodos[periodo]) {
         db.periodos[periodo] = { clientes: {} };
@@ -76,40 +77,46 @@ function asegurarPeriodo(periodo) {
         const correspondeCobro = periodo >= inicio;
 
         if (!pData[cli.id]) {
-            const tareasNuevas = correspondeCobro ? generarTareasBase(cli.modulos) : [];
-
-            // Arrastrar únicamente tareas MANUALES no completadas del mes inmediatamente anterior
-            const regAnt = pAntData[cli.id];
-            if (regAnt && Array.isArray(regAnt.tareas)) {
-                regAnt.tareas.forEach(tAnt => {
-                    if (tAnt.automatica === false && tAnt.estado !== 'hecho') {
-                        const tituloLimpio = tAnt.titulo.replace(/^↪️\s*/, '');
-                        const yaExiste = tareasNuevas.some(t => t.titulo.replace(/^↪️\s*/, '') === tituloLimpio);
-                        if (!yaExiste) {
-                            tareasNuevas.push({
-                                id: 't_' + Math.random().toString(36).substr(2, 9),
-                                titulo: '↪️ ' + tituloLimpio,
-                                estado: tAnt.estado, // Mantiene 'pendiente' o 'proceso'
-                                automatica: false
-                            });
-                        }
-                    }
-                });
-            }
-
             pData[cli.id] = {
-                tareas: tareasNuevas,
+                tareas: correspondeCobro ? generarTareasBase(cli.modulos) : [],
                 cobro: {
                     pactado: correspondeCobro ? (Number(cli.honorario) || 0) : 0,
                     pagado: 0,
                     medio: correspondeCobro ? 'Pendiente' : 'No activo'
                 }
             };
+        } else if (correspondeCobro) {
+            // Si el período ya existía, aseguramos que tenga las obligaciones nuevas tildadas
+            const titulosActuales = pData[cli.id].tareas.map(t => t.titulo.replace(/^↪️\s*/, ''));
+            generarTareasBase(cli.modulos).forEach(tBase => {
+                if (!titulosActuales.includes(tBase.titulo)) {
+                    pData[cli.id].tareas.push(tBase);
+                }
+            });
+        }
+
+        // Arrastrar tareas MANUALES pendientes del mes anterior (incluso si el período ya existía)
+        const regAnt = pAntData[cli.id];
+        if (regAnt && Array.isArray(regAnt.tareas)) {
+            const titulosEnEsteMes = pData[cli.id].tareas.map(t => t.titulo.replace(/^↪️\s*/, ''));
+            regAnt.tareas.forEach(tAnt => {
+                if (tAnt.automatica === false && tAnt.estado !== 'hecho') {
+                    const tituloLimpio = tAnt.titulo.replace(/^↪️\s*/, '');
+                    if (!titulosEnEsteMes.includes(tituloLimpio)) {
+                        pData[cli.id].tareas.push({
+                            id: 't_' + Math.random().toString(36).substr(2, 9),
+                            titulo: '↪️ ' + tituloLimpio,
+                            estado: tAnt.estado,
+                            automatica: false
+                        });
+                        titulosEnEsteMes.push(tituloLimpio);
+                    }
+                }
+            });
         }
     });
     guardarDatos();
 }
-
 
 function generarTareasBase(modulos = []) {
     const lista = [];
