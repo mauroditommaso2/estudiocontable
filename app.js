@@ -537,6 +537,20 @@ function guardarCliente(e) {
     const periodo = getPeriodoActivo();
     asegurarPeriodo(periodo);
 
+        // Sincronizar tareas nuevas si se tildaron obligaciones al editar en el período activo
+    if (id && db.periodos[periodo]?.clientes[datosCliente.id] && periodo >= datosCliente.fechaInicio) {
+        const regActual = db.periodos[periodo].clientes[datosCliente.id];
+        const titulosExistentes = regActual.tareas.map(t => t.titulo);
+        const tareasEsperadas = generarTareasBase(datosCliente.modulos);
+
+        tareasEsperadas.forEach(tEsp => {
+            if (!titulosExistentes.includes(tEsp.titulo)) {
+                regActual.tareas.push(tEsp);
+            }
+        });
+    }
+
+
     Object.keys(db.periodos).forEach(per => {
         const reg = db.periodos[per]?.clientes[datosCliente.id];
         if (reg && per < datosCliente.fechaInicio && (Number(reg.cobro.pagado) || 0) === 0) {
