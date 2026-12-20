@@ -68,14 +68,37 @@ function asegurarPeriodo(periodo) {
         db.periodos[periodo] = { clientes: {} };
     }
     const pData = db.periodos[periodo].clientes;
+    const mesAnt = getPeriodoAnterior(periodo);
+    const pAntData = db.periodos[mesAnt]?.clientes || {};
 
     db.clientes.forEach(cli => {
         const inicio = cli.fechaInicio || getPeriodoActivo();
         const correspondeCobro = periodo >= inicio;
 
         if (!pData[cli.id]) {
+            const tareasNuevas = correspondeCobro ? generarTareasBase(cli.modulos) : [];
+
+            // Arrastrar únicamente tareas MANUALES no completadas del mes inmediatamente anterior
+            const regAnt = pAntData[cli.id];
+            if (regAnt && Array.isArray(regAnt.tareas)) {
+                regAnt.tareas.forEach(tAnt => {
+                    if (tAnt.automatica === false && tAnt.estado !== 'hecho') {
+                        const tituloLimpio = tAnt.titulo.replace(/^↪️\s*/, '');
+                        const yaExiste = tareasNuevas.some(t => t.titulo.replace(/^↪️\s*/, '') === tituloLimpio);
+                        if (!yaExiste) {
+                            tareasNuevas.push({
+                                id: 't_' + Math.random().toString(36).substr(2, 9),
+                                titulo: '↪️ ' + tituloLimpio,
+                                estado: tAnt.estado, // Mantiene 'pendiente' o 'proceso'
+                                automatica: false
+                            });
+                        }
+                    }
+                });
+            }
+
             pData[cli.id] = {
-                tareas: correspondeCobro ? generarTareasBase(cli.modulos) : [],
+                tareas: tareasNuevas,
                 cobro: {
                     pactado: correspondeCobro ? (Number(cli.honorario) || 0) : 0,
                     pagado: 0,
@@ -86,6 +109,7 @@ function asegurarPeriodo(periodo) {
     });
     guardarDatos();
 }
+
 
 function generarTareasBase(modulos = []) {
     const lista = [];
