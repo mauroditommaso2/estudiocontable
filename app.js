@@ -3,6 +3,7 @@ const STORAGE_KEY = 'estudio_contable_v1';
 const PLANTILLAS_TAREAS = {
     monotributo: ['Control Facturación / Tope Mono', 'Verificar Débito / Enviar VEP Mono'],
     iva: ['Cargar Compras/Ventas y Liquidar IVA', 'Presentar DDJJ IVA y Enviar VEP'],
+    autonomos: ['Verificar Débito / Generar VEP Autónomos'],
     iibb_local: ['Liquidar y Presentar DDJJ IIBB Local', 'Enviar VEP / Volante IIBB'],
     cm: ['Liquidar Coeficientes / SIFERE CM', 'Presentar DDJJ CM y Enviar VEP'],
     tasa_muni: ['Controlar / Enviar Tasa Municipal - APR'],
