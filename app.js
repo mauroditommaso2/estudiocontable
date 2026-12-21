@@ -272,26 +272,6 @@ function renderizarTablero(periodo) {
 
     listaProcesada.forEach(({ cli, reg, tareasConVenc }) => {
  
-        const reg = pClientes[cli.id];
-        if (!reg) return;
-        const coincide = cli.nombre.toLowerCase().includes(filtroTexto) || cli.cuit.toLowerCase().includes(filtroTexto) || (cli.fantasia || '').toLowerCase().includes(filtroTexto);
-        if (!coincide) return;
-
-        // Evaluar vencimientos de las tareas del cliente
-        const tareasConVenc = reg.tareas.map(t => ({
-            ...t,
-            venc: calcularVencimientoTarea(t.titulo, cli, periodo)
-        }));
-
-        if (filtroEtapa !== 'todas') {
-            const tieneEtapa = tareasConVenc.some(t => t.venc.etapa === filtroEtapa);
-            if (!tieneEtapa) return;
-        }
-
-        const pendientes = tareasConVenc.filter(t => t.estado !== 'hecho').length;
-        if (filtroEstado === 'pendientes' && pendientes === 0) return;
-        if (filtroEstado === 'completos' && pendientes > 0) return;
-
         const badgeClass = cli.iva === 'Monotributo' ? 'badge-mono' : (cli.iva === 'Responsable Inscripto' ? 'badge-ri' : 'badge-otro');
         const saldo = (Number(reg.cobro.pactado) || 0) - (Number(reg.cobro.pagado) || 0);
 
