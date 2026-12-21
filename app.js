@@ -40,8 +40,11 @@ function cargarDatos() {
 }
 
 function guardarDatos() {
+    db.localDirty = true;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+    if (typeof actualizarBadgeSync === 'function') actualizarBadgeSync();
 }
+
 
 function getPeriodoActivo() {
     return document.getElementById('periodoActivo').value;
@@ -1205,11 +1208,51 @@ function renderizarBloqueDomestica(cli, periodo) {
 
 
 // ==========================================
-// SINCRONIZACIÓN EN NUBE (GITHUB GIST PRIVADO)
+// SINCRONIZACIÓN EN NUBE (GITHUB GIST PRIVADO + PROTECCIÓN)
 // ==========================================
 const GH_TOKEN_KEY = 'estudio_gh_token';
 const GH_GIST_KEY = 'estudio_gh_gist_id';
 const GH_API_URL = 'https://' + 'api' + '.github' + '.com/gists';
+
+function formatearFechaHoraCorta(isoStr) {
+    if (!isoStr) return '';
+    const d = new Date(isoStr);
+    if (isNaN(d.getTime())) return '';
+    const dia = String(d.getDate()).padStart(2, '0');
+    const mes = String(d.getMonth() + 1).padStart(2, '0');
+    const hs = String(d.getHours()).padStart(2, '0');
+    const min = String(d.getMinutes()).padStart(2, '0');
+    return `${dia}/${mes} ${hs}:${min}`;
+}
+
+function actualizarBadgeSync() {
+    const badge = document.getElementById('estadoSyncBadge');
+    if (!badge) return;
+
+    const token = localStorage.getItem(GH_TOKEN_KEY);
+    const gistId = localStorage.getItem(GH_GIST_KEY);
+
+    if (!token || !gistId) {
+        badge.style.background = '#1e293b';
+        badge.style.color = '#94a3b8';
+        badge.style.borderColor = '#334155';
+        badge.textContent = '☁️ Nube sin vincular';
+        return;
+    }
+
+    const fechaTxt = formatearFechaHoraCorta(db.ultimaActualizacion);
+    if (db.localDirty) {
+        badge.style.background = '#78350f';
+        badge.style.color = '#fef3c7';
+        badge.style.borderColor = '#f59e0b';
+        badge.textContent = '⚠️ Cambios sin grabar';
+    } else {
+        badge.style.background = '#064e3b';
+        badge.style.color = '#d1fae5';
+        badge.style.borderColor = '#10b981';
+        badge.textContent = fechaTxt ? `✅ Nube: ${fechaTxt}` : '✅ Sincronizado';
+    }
+}
 
 function configurarGitHubSync() {
     const tokenActual = localStorage.getItem(GH_TOKEN_KEY) || '';
@@ -1223,6 +1266,7 @@ function configurarGitHubSync() {
     if (nuevoGist !== null) {
         localStorage.setItem(GH_GIST_KEY, nuevoGist.trim());
     }
+    actualizarBadgeSync();
     mostrarToast('🔑 Configuración de Sync guardada en esta compu');
 }
 
@@ -1235,18 +1279,54 @@ async function guardarEnGitHub() {
     }
 
     let gistId = localStorage.getItem(GH_GIST_KEY);
-    mostrarToast('⏳ Grabando en GitHub...');
-    db.ultimaActualizacion = new Date().toISOString();
-
-    const payload = {
-        description: 'Base de Datos Estudio Contable (Privado)',
-        public: false,
-        files: {
-            'estudio_db.json': { content: JSON.stringify(db, null, 2) }
-        }
-    };
+    mostrarToast('⏳ Verificando nube...');
 
     try {
+        // 1. Verificar antes de pisar si la nube tiene una versión más nueva
+        if (gistId) {
+            const checkRes = await fetch(`${GH_API_URL}/${gistId}?t=${Date.now()}`, {
+                headers: {
+                    'Authorization': `Bearer ${token}`,
+                    'Accept': 'application/vnd.github+json'
+                }
+            });
+            if (checkRes.ok) {
+                const checkData = await checkRes.json();
+                const remotoRaw = checkData.files['estudio_db.json']?.content;
+                if (remotoRaw) {
+                    const remotoDb = JSON.parse(remotoRaw);
+                    const fechaRemota = remotoDb.ultimaActualizacion ? new Date(remotoDb.ultimaActualizacion).getTime() : 0;
+                    const fechaLocal = db.ultimaActualizacion ? new Date(db.ultimaActualizacion).getTime() : 0;
+
+                    if (fechaRemota > fechaLocal) {
+                        const confirmarPisar = confirm(
+                            `⚠️ ¡ATENCIÓN! CONFLICTO DE SINCRONIZACIÓN\n\n` +
+                            `La nube tiene cambios más recientes (${formatearFechaHoraCorta(remotoDb.ultimaActualizacion)}) que esta computadora (${formatearFechaHoraCorta(db.ultimaActualizacion) || 'sin fecha'}).\n\n` +
+                            `• Apretá CANCELAR para no perder esos datos (y luego apretá "🔄 Leer" para traerlos).\n` +
+                            `• Apretá ACEPTAR solo si estás seguro de querer sobrescribir la nube con lo de esta compu.`
+                        );
+                        if (!confirmarPisar) {
+                            mostrarToast('🛑 Grabación cancelada para proteger datos');
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Grabar versión actual
+        db.ultimaActualizacion = new Date().toISOString();
+        db.localDirty = false;
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+
+        const payload = {
+            description: 'Base de Datos Estudio Contable (Privado)',
+            public: false,
+            files: {
+                'estudio_db.json': { content: JSON.stringify(db, null, 2) }
+            }
+        };
+
         const url = gistId ? `${GH_API_URL}/${gistId}` : GH_API_URL;
         const method = gistId ? 'PATCH' : 'POST';
 
@@ -1260,10 +1340,6 @@ async function guardarEnGitHub() {
             body: JSON.stringify(payload)
         });
 
-        if (res.status === 409) {
-            mostrarToast('☁️ La nube ya tenía estos mismos datos al día');
-            return;
-        }
         if (!res.ok) {
             const errData = await res.json().catch(() => ({}));
             throw new Error(errData.message || ('HTTP ' + res.status));
@@ -1276,8 +1352,11 @@ async function guardarEnGitHub() {
         } else {
             mostrarToast('☁️ ¡Grabado en la nube con éxito!');
         }
+        actualizarBadgeSync();
     } catch (err) {
         console.error(err);
+        db.localDirty = true;
+        actualizarBadgeSync();
         alert('❌ Error de GitHub: ' + err.message);
     }
 }
@@ -1285,6 +1364,8 @@ async function guardarEnGitHub() {
 async function cargarDesdeGitHub(manual = false) {
     const token = localStorage.getItem(GH_TOKEN_KEY);
     const gistId = localStorage.getItem(GH_GIST_KEY);
+    actualizarBadgeSync();
+
     if (!token || !gistId) {
         if (manual) alert('Para leer desde la nube necesitás cargar tu Token y tu Gist ID en "🔑 Sync".');
         return;
@@ -1308,10 +1389,29 @@ async function cargarDesdeGitHub(manual = false) {
         if (contenido) {
             const parsed = JSON.parse(contenido);
             if (parsed && Array.isArray(parsed.clientes) && parsed.periodos) {
+                const fechaRemota = parsed.ultimaActualizacion ? new Date(parsed.ultimaActualizacion).getTime() : 0;
+                const fechaLocal = db.ultimaActualizacion ? new Date(db.ultimaActualizacion).getTime() : 0;
+
+                // Si es automático (al abrir la página) y tenías cambios locales sin grabar, avisar antes de pisar
+                if (!manual && db.localDirty && fechaRemota > fechaLocal) {
+                    const usarNube = confirm(
+                        `☁️ Hay cambios más nuevos en la nube (${formatearFechaHoraCorta(parsed.ultimaActualizacion)}), pero también tenés ediciones locales sin grabar.\n\n` +
+                        `¿Querés descargar la versión de la nube (Aceptar) o conservar tus cambios locales (Cancelar)?`
+                    );
+                    if (!usarNube) {
+                        actualizarBadgeSync();
+                        return;
+                    }
+                }
+
                 db = parsed;
-                guardarDatos();
+                db.localDirty = false;
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
                 renderizarTodo();
-                if (manual) mostrarToast('✅ Datos actualizados desde la nube');
+                actualizarBadgeSync();
+                if (manual || fechaRemota > fechaLocal) {
+                    mostrarToast('✅ Datos sincronizados desde la nube');
+                }
             }
         }
     } catch (err) {
@@ -1319,6 +1419,7 @@ async function cargarDesdeGitHub(manual = false) {
         if (manual) alert('❌ Error al leer de GitHub: ' + err.message);
     }
 }
+
 // ==========================================
 // MÓDULO IMPOSITIVO: RESPONSABLES INSCRIPTOS (IVA + IIBB / CM)
 // ==========================================
