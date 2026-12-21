@@ -219,7 +219,59 @@ function renderizarTablero(periodo) {
     const pClientes = db.periodos[periodo]?.clientes || {};
     contenedor.innerHTML = '';
 
+    // Preparar y ordenar clientes por el vencimiento pendiente más cercano
+    const listaProcesada = [];
+
     db.clientes.forEach(cli => {
+        const reg = pClientes[cli.id];
+        if (!reg) return;
+        const coincide = cli.nombre.toLowerCase().includes(filtroTexto) || cli.cuit.toLowerCase().includes(filtroTexto) || (cli.fantasia || '').toLowerCase().includes(filtroTexto);
+        if (!coincide) return;
+
+        const tareasConVenc = reg.tareas.map(t => ({
+            ...t,
+            venc: calcularVencimientoTarea(t.titulo, cli, periodo, t.automatica !== false)
+        }));
+
+        // Ordenar tareas internas: pendientes con fecha más cercana arriba, hechas al final
+        tareasConVenc.sort((a, b) => {
+            if (a.estado === 'hecho' && b.estado !== 'hecho') return 1;
+            if (a.estado !== 'hecho' && b.estado === 'hecho') return -1;
+            const fa = a.venc.fecha ? a.venc.fecha.getTime() : 9999999999999;
+            const fb = b.venc.fecha ? b.venc.fecha.getTime() : 9999999999999;
+            return fa - fb;
+        });
+
+        if (filtroEtapa !== 'todas') {
+            const tieneEtapa = tareasConVenc.some(t => t.venc.etapa === filtroEtapa);
+            if (!tieneEtapa) return;
+        }
+
+        const pendientes = tareasConVenc.filter(t => t.estado !== 'hecho');
+        if (filtroEstado === 'pendientes' && pendientes.length === 0) return;
+        if (filtroEstado === 'completos' && pendientes.length > 0) return;
+
+        // Fecha mínima pendiente para ordenar las tarjetas entre sí
+        let minFechaPend = 9999999999999;
+        pendientes.forEach(p => {
+            if (p.venc.fecha && p.venc.fecha.getTime() < minFechaPend) {
+                minFechaPend = p.venc.fecha.getTime();
+            }
+        });
+
+        listaProcesada.push({ cli, reg, tareasConVenc, minFechaPend, cantPend: pendientes.length });
+    });
+
+    // Ordenar tarjetas: primero quienes tienen vencimientos más próximos; al final los 100% completados
+    listaProcesada.sort((a, b) => {
+        if (a.cantPend === 0 && b.cantPend > 0) return 1;
+        if (a.cantPend > 0 && b.cantPend === 0) return -1;
+        if (a.minFechaPend !== b.minFechaPend) return a.minFechaPend - b.minFechaPend;
+        return a.cli.nombre.localeCompare(b.cli.nombre);
+    });
+
+    listaProcesada.forEach(({ cli, reg, tareasConVenc }) => {
+    });
         const reg = pClientes[cli.id];
         if (!reg) return;
         const coincide = cli.nombre.toLowerCase().includes(filtroTexto) || cli.cuit.toLowerCase().includes(filtroTexto) || (cli.fantasia || '').toLowerCase().includes(filtroTexto);
@@ -3128,7 +3180,9 @@ function getGrupoCuitCM(term) {
     return 3;
 }
 
-function calcularVencimientoTarea(tituloTarea, cli, periodo) {
+function calcularVencimientoTarea(tituloTarea, cli, periodo, esAutomatica = true) {
+    if (!esAutomatica) return { fecha: null, etapa: 'otros', texto: '', clase: '' };
+
     const [anioStr, mesStr] = periodo.split('-');
     const anio = parseInt(anioStr, 10);
     const mes = parseInt(mesStr, 10);
@@ -3161,7 +3215,11 @@ function calcularVencimientoTarea(tituloTarea, cli, periodo) {
         fechaVenc = siguienteDiaHabil(anio, mes, 3);
         etapa = 'semana1';
         nota = 'Día 3 o hábil sig.';
-    } else if (t.includes('factura')) {
+    } else if (t.includes('mono') || t.includes('apr') || t.includes('tasa municipal')) {
+        fechaVenc = siguienteDiaHabil(anio, mes, 20);
+        etapa = 'monotributo';
+        nota = 'Día 20 o hábil sig.';
+    } else if (t.includes('hacer factura')) {
         fechaVenc = new Date(anio, mes - 1, 5);
         etapa = 'facturas';
         nota = 'Ideal < 5 (tope 10)';
@@ -3174,21 +3232,15 @@ function calcularVencimientoTarea(tituloTarea, cli, periodo) {
         etapa = 'planes_ant';
         nota = 'Avisar 15 (vence 16)';
     } else if (t.includes('sifere') || t.includes('cm')) {
-        // Convenio Multilateral: arranca el 13 (o hábil sig.) por grupos 0-2, 3-5, 6-7, 8-9
         const base13 = siguienteDiaHabil(anio, mes, 13);
         fechaVenc = sumarDiasHabiles(base13, getGrupoCuitCM(term));
         etapa = 'cm';
         nota = `CM Term. ${term}`;
     } else if (t.includes('iva') || t.includes('iibb')) {
-        // IVA e IIBB Local: arranca el 18 (o hábil sig.) por pares 0-1, 2-3, 4-5, 6-7, 8-9
         const base18 = siguienteDiaHabil(anio, mes, 18);
         fechaVenc = sumarDiasHabiles(base18, Math.floor(term / 2));
         etapa = 'iva_iibb';
         nota = `Term. ${term}`;
-    } else if (t.includes('mono') || t.includes('apr') || t.includes('tasa municipal')) {
-        fechaVenc = siguienteDiaHabil(anio, mes, 20);
-        etapa = 'monotributo';
-        nota = 'Día 20 o hábil sig.';
     }
 
     if (!fechaVenc) return { fecha: null, etapa: 'otros', texto: '', clase: '' };
