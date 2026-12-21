@@ -537,9 +537,10 @@ function guardarCliente(e) {
         if (ente || usuario || clave) claves.push({ ente, usuario, clave });
     });
 
-    const previo = id ? db.clientes.find(c => c.id === id) : null;
+    const previo = id ? (db.clientes.find(c => c.id === id) || {}) : {};
 
     const datosCliente = {
+        ...previo, // Conserva facturacionMensual, domesticaData, riData, monoCmData, aprData, gananciasModulos, etc.
         id: id || 'cli_' + Date.now(),
         nombre: document.getElementById('cliNombre').value.trim(),
         fantasia: document.getElementById('cliFantasia').value.trim(),
@@ -553,9 +554,7 @@ function guardarCliente(e) {
         deudaInicial: Number(document.getElementById('cliDeudaInicial').value) || 0,
         modulos,
         claves,
-        notas: document.getElementById('cliNotas').value.trim(),
-        facturacionMensual: previo?.facturacionMensual || {},
-        domesticaData: previo?.domesticaData || {}
+        notas: document.getElementById('cliNotas').value.trim()
     };
 
     if (id) {
@@ -568,26 +567,12 @@ function guardarCliente(e) {
     const periodo = getPeriodoActivo();
     asegurarPeriodo(periodo);
 
-        // Sincronizar tareas nuevas si se tildaron obligaciones al editar en el período activo
-    if (id && db.periodos[periodo]?.clientes[datosCliente.id] && periodo >= datosCliente.fechaInicio) {
-        const regActual = db.periodos[periodo].clientes[datosCliente.id];
-        const titulosExistentes = regActual.tareas.map(t => t.titulo);
-        const tareasEsperadas = generarTareasBase(datosCliente.modulos);
-
-        tareasEsperadas.forEach(tEsp => {
-            if (!titulosExistentes.includes(tEsp.titulo)) {
-                regActual.tareas.push(tEsp);
-            }
-        });
-    }
-
-
+    // Solo ajustar el honorario pactado en meses anteriores al inicio si nunca se pagó (SIN tocar tareas)
     Object.keys(db.periodos).forEach(per => {
         const reg = db.periodos[per]?.clientes[datosCliente.id];
         if (reg && per < datosCliente.fechaInicio && (Number(reg.cobro.pagado) || 0) === 0) {
             reg.cobro.pactado = 0;
             reg.cobro.medio = 'No activo';
-            reg.tareas = [];
         }
     });
 
