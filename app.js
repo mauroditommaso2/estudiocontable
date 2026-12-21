@@ -9,7 +9,10 @@ const PLANTILLAS_TAREAS = {
     tasa_muni: ['Controlar / Enviar Tasa Municipal - APR'],
     domestica: ['Liquidar Recibo Empleada Doméstica', 'Generar y Enviar VEP Doméstica'],
     sueldos: ['Liquidar Recibos de Sueldo', 'Presentar F.931 y Enviar VEP'],
-    facturar: ['Hacer facturas antes del 10']
+    facturar: ['Hacer facturas antes del 10'],
+    plan_pago: ['Avisar Plan de Pago (15) / Controlar Débito (16)'],
+    anticipo_ganancias: ['Controlar / Generar VEP Anticipo Ganancias (Vence 10)']
+
 };
 
 let db = { clientes: [], periodos: {} };
@@ -91,7 +94,7 @@ function asegurarPeriodo(periodo) {
         } else if (correspondeCobro) {
             // Si el período ya existía, aseguramos que tenga las obligaciones nuevas tildadas
             const titulosActuales = pData[cli.id].tareas.map(t => t.titulo.replace(/^↪️\s*/, ''));
-            generarTareasBase(cli.modulos).forEach(tBase => {
+            generarTareasBase(cli.modulos, cli, periodo).forEach(tBase => {
                 if (!titulosActuales.includes(tBase.titulo)) {
                     pData[cli.id].tareas.push(tBase);
                 }
@@ -121,7 +124,7 @@ function asegurarPeriodo(periodo) {
     guardarDatos();
 }
 
-function generarTareasBase(modulos = []) {
+function generarTareasBase(modulos = [], cli = null, periodo = '') {
     const lista = [];
     modulos.forEach(mod => {
         if (PLANTILLAS_TAREAS[mod]) {
@@ -135,6 +138,36 @@ function generarTareasBase(modulos = []) {
             });
         }
     });
+
+    // Tareas Anuales automáticas según mes de gestión
+    const mes = periodo ? periodo.split('-')[1] : '';
+    if (mes === '04' && modulos.includes('iibb_local')) {
+        lista.push({
+            id: 't_' + Math.random().toString(36).substr(2, 9),
+            titulo: '📅 Presentar DDJJ Anual IIBB ARBA',
+            estado: 'pendiente',
+            automatica: true
+        });
+    }
+    if (mes === '06') {
+        if (modulos.includes('cm')) {
+            lista.push({
+                id: 't_' + Math.random().toString(36).substr(2, 9),
+                titulo: '📅 Presentar DDJJ Anual CM05 (Convenio)',
+                estado: 'pendiente',
+                automatica: true
+            });
+        }
+        if (cli && cli.iva === 'Responsable Inscripto') {
+            lista.push({
+                id: 't_' + Math.random().toString(36).substr(2, 9),
+                titulo: '📅 Presentar DDJJ Anual Impuesto a las Ganancias',
+                estado: 'pendiente',
+                automatica: true
+            });
+        }
+    }
+
     return lista;
 }
 
@@ -182,6 +215,7 @@ function renderizarTablero(periodo) {
     const contenedor = document.getElementById('lista-tablero');
     const filtroTexto = document.getElementById('buscarTablero').value.toLowerCase();
     const filtroEstado = document.getElementById('filtroEstadoTarea').value;
+    const filtroEtapa = document.getElementById('filtroEtapaVencimiento')?.value || 'todas';
     const pClientes = db.periodos[periodo]?.clientes || {};
     contenedor.innerHTML = '';
 
@@ -191,18 +225,35 @@ function renderizarTablero(periodo) {
         const coincide = cli.nombre.toLowerCase().includes(filtroTexto) || cli.cuit.toLowerCase().includes(filtroTexto) || (cli.fantasia || '').toLowerCase().includes(filtroTexto);
         if (!coincide) return;
 
-        const pendientes = reg.tareas.filter(t => t.estado !== 'hecho').length;
+        // Evaluar vencimientos de las tareas del cliente
+        const tareasConVenc = reg.tareas.map(t => ({
+            ...t,
+            venc: calcularVencimientoTarea(t.titulo, cli, periodo)
+        }));
+
+        if (filtroEtapa !== 'todas') {
+            const tieneEtapa = tareasConVenc.some(t => t.venc.etapa === filtroEtapa);
+            if (!tieneEtapa) return;
+        }
+
+        const pendientes = tareasConVenc.filter(t => t.estado !== 'hecho').length;
         if (filtroEstado === 'pendientes' && pendientes === 0) return;
         if (filtroEstado === 'completos' && pendientes > 0) return;
 
         const badgeClass = cli.iva === 'Monotributo' ? 'badge-mono' : (cli.iva === 'Responsable Inscripto' ? 'badge-ri' : 'badge-otro');
         const saldo = (Number(reg.cobro.pactado) || 0) - (Number(reg.cobro.pagado) || 0);
 
-        const tareasHTML = reg.tareas.map(t => {
+        const tareasHTML = tareasConVenc.map(t => {
             const stClass = t.estado === 'hecho' ? 'st-hecho' : (t.estado === 'proceso' ? 'st-proceso' : 'st-pendiente');
             const stLabel = t.estado === 'hecho' ? '✔ Hecho' : (t.estado === 'proceso' ? '⏳ En proceso' : 'Pendiente');
+            const badgeVenc = (t.venc.texto && t.estado !== 'hecho')
+                ? `<span class="badge ${t.venc.clase}" style="font-size:10px; margin-left:4px;">${t.venc.texto}</span>`
+                : '';
+
             return `<li class="task-item ${t.estado === 'hecho' ? 'done' : ''}">
-                <span class="task-left" onclick="rotarEstadoTarea('${cli.id}', '${t.id}')">${t.titulo}</span>
+                <span class="task-left" onclick="rotarEstadoTarea('${cli.id}', '${t.id}')">
+                    <span>${t.titulo}${badgeVenc}</span>
+                </span>
                 <div style="display:flex; align-items:center; gap:4px;">
                     <button class="task-status-btn ${stClass}" onclick="rotarEstadoTarea('${cli.id}', '${t.id}')">${stLabel}</button>
                     <button class="btn-danger-ghost" onclick="eliminarTarea('${cli.id}', '${t.id}')">&times;</button>
@@ -3013,4 +3064,149 @@ function agregarSiguienteTramoAlquiler() {
     guardarDatos();
     renderizarAumentos();
     mostrarToast('🏢 Nuevo tramo creado tomando el último valor redondeado');
+}
+// ==========================================
+// MOTOR DE VENCIMIENTOS POR REGLAS, CUIT Y ANUALES
+// ==========================================
+const FERIADOS_AR = [
+    '2026-01-01', '2026-02-16', '2026-02-17', '2026-03-24', '2026-04-02', '2026-04-03',
+    '2026-05-01', '2026-05-25', '2026-06-15', '2026-06-20', '2026-07-09', '2026-08-17',
+    '2026-10-12', '2026-11-23', '2026-12-08', '2026-12-25',
+    '2027-01-01', '2027-02-08', '2027-02-09', '2027-03-24', '2027-03-26', '2027-04-02',
+    '2027-05-01', '2027-05-25', '2027-06-20', '2027-06-21', '2027-07-09', '2027-08-16',
+    '2027-10-11', '2027-11-22', '2027-12-08', '2027-12-25'
+];
+
+function esDiaHabil(fecha) {
+    const diaSem = fecha.getDay();
+    if (diaSem === 0 || diaSem === 6) return false;
+    const iso = `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, '0')}-${String(fecha.getDate()).padStart(2, '0')}`;
+    return !FERIADOS_AR.includes(iso);
+}
+
+function siguienteDiaHabil(anio, mes1a12, dia) {
+    const d = new Date(anio, mes1a12 - 1, dia);
+    while (!esDiaHabil(d)) {
+        d.setDate(d.getDate() + 1);
+    }
+    return d;
+}
+
+function sumarDiasHabiles(fechaBase, cantidad) {
+    const d = new Date(fechaBase.getTime());
+    let sumados = 0;
+    while (sumados < cantidad) {
+        d.setDate(d.getDate() + 1);
+        if (esDiaHabil(d)) sumados++;
+    }
+    return d;
+}
+
+function getEnesimoDiaHabil(anio, mes1a12, n) {
+    const d = new Date(anio, mes1a12 - 1, 1);
+    let cont = 0;
+    while (true) {
+        if (esDiaHabil(d)) {
+            cont++;
+            if (cont === n) return d;
+        }
+        d.setDate(d.getDate() + 1);
+    }
+}
+
+function getTerminacionCuit(cuitStr) {
+    const digitos = (cuitStr || '').replace(/\D/g, '');
+    if (!digitos) return 0;
+    return parseInt(digitos[digitos.length - 1], 10);
+}
+
+function getGrupoCuitCM(term) {
+    // 0-2 -> 0 | 3-5 -> 1 | 6-7 -> 2 | 8-9 -> 3
+    if (term <= 2) return 0;
+    if (term <= 5) return 1;
+    if (term <= 7) return 2;
+    return 3;
+}
+
+function calcularVencimientoTarea(tituloTarea, cli, periodo) {
+    const [anioStr, mesStr] = periodo.split('-');
+    const anio = parseInt(anioStr, 10);
+    const mes = parseInt(mesStr, 10);
+    const t = tituloTarea.toLowerCase();
+    const term = getTerminacionCuit(cli.cuit);
+
+    let fechaVenc = null;
+    let etapa = 'otros';
+    let nota = '';
+
+    if (t.includes('anual')) {
+        etapa = 'anuales';
+        if (t.includes('cm05')) {
+            fechaVenc = siguienteDiaHabil(anio, 6, 30);
+            nota = 'Anual CM05';
+        } else if (t.includes('ganancias')) {
+            const baseGan = siguienteDiaHabil(anio, 6, 11);
+            fechaVenc = sumarDiasHabiles(baseGan, Math.floor(term / 2));
+            nota = `Anual Gan. Term. ${term}`;
+        } else {
+            const baseArba = siguienteDiaHabil(anio, 4, 20);
+            fechaVenc = sumarDiasHabiles(baseArba, Math.floor(term / 2));
+            nota = `Anual ARBA Term. ${term}`;
+        }
+    } else if (t.includes('doméstica') || t.includes('domestica') || t.includes('sueldo') || t.includes('f.931')) {
+        fechaVenc = getEnesimoDiaHabil(anio, mes, 3);
+        etapa = 'semana1';
+        nota = '3.º día hábil';
+    } else if (t.includes('autónomo') || t.includes('autonomo')) {
+        fechaVenc = siguienteDiaHabil(anio, mes, 3);
+        etapa = 'semana1';
+        nota = 'Día 3 o hábil sig.';
+    } else if (t.includes('factura')) {
+        fechaVenc = new Date(anio, mes - 1, 5);
+        etapa = 'facturas';
+        nota = 'Ideal < 5 (tope 10)';
+    } else if (t.includes('anticipo')) {
+        fechaVenc = siguienteDiaHabil(anio, mes, 10);
+        etapa = 'planes_ant';
+        nota = 'Vence día 10';
+    } else if (t.includes('plan de pago')) {
+        fechaVenc = new Date(anio, mes - 1, 15);
+        etapa = 'planes_ant';
+        nota = 'Avisar 15 (vence 16)';
+    } else if (t.includes('sifere') || t.includes('cm')) {
+        // Convenio Multilateral: arranca el 13 (o hábil sig.) por grupos 0-2, 3-5, 6-7, 8-9
+        const base13 = siguienteDiaHabil(anio, mes, 13);
+        fechaVenc = sumarDiasHabiles(base13, getGrupoCuitCM(term));
+        etapa = 'cm';
+        nota = `CM Term. ${term}`;
+    } else if (t.includes('iva') || t.includes('iibb')) {
+        // IVA e IIBB Local: arranca el 18 (o hábil sig.) por pares 0-1, 2-3, 4-5, 6-7, 8-9
+        const base18 = siguienteDiaHabil(anio, mes, 18);
+        fechaVenc = sumarDiasHabiles(base18, Math.floor(term / 2));
+        etapa = 'iva_iibb';
+        nota = `Term. ${term}`;
+    } else if (t.includes('mono') || t.includes('apr') || t.includes('tasa municipal')) {
+        fechaVenc = siguienteDiaHabil(anio, mes, 20);
+        etapa = 'monotributo';
+        nota = 'Día 20 o hábil sig.';
+    }
+
+    if (!fechaVenc) return { fecha: null, etapa: 'otros', texto: '', clase: '' };
+
+    const hoy = new Date();
+    hoy.setHours(0, 0, 0, 0);
+    const vNorm = new Date(fechaVenc.getFullYear(), fechaVenc.getMonth(), fechaVenc.getDate());
+    const diffDias = Math.round((vNorm - hoy) / (1000 * 60 * 60 * 24));
+    const fechaCorta = `${String(vNorm.getDate()).padStart(2, '0')}/${String(vNorm.getMonth() + 1).padStart(2, '0')}`;
+
+    let clase = 'badge-otro';
+    if (diffDias < 0) clase = 'st-pendiente';
+    else if (diffDias <= 2) clase = 'st-proceso';
+
+    return {
+        fecha: vNorm,
+        etapa,
+        texto: `${fechaCorta} (${nota})`,
+        clase
+    };
 }
