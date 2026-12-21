@@ -21,7 +21,10 @@
             <input type="month" id="periodoActivo">
         </div>
 
-        <div class="backup-actions">
+         <div class="backup-actions" style="align-items: center;">
+            <span id="estadoSyncBadge" style="font-size:11px; padding:4px 8px; border-radius:6px; background:#1e293b; color:#94a3b8; border:1px solid #334155;">
+                ☁️ Sin sync
+            </span>
             <button class="btn btn-outline" onclick="configurarGitHubSync()" title="Configurar Token y Gist ID">🔑 Sync</button>
             <button class="btn btn-primary" onclick="guardarEnGitHub()" title="Subir datos actuales a la nube">☁️ Grabar</button>
             <button class="btn btn-outline" onclick="cargarDesdeGitHub(true)" title="Traer últimos datos de la nube">🔄 Leer</button>
