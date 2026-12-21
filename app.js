@@ -271,7 +271,7 @@ function renderizarTablero(periodo) {
     });
 
     listaProcesada.forEach(({ cli, reg, tareasConVenc }) => {
-    });
+ 
         const reg = pClientes[cli.id];
         if (!reg) return;
         const coincide = cli.nombre.toLowerCase().includes(filtroTexto) || cli.cuit.toLowerCase().includes(filtroTexto) || (cli.fantasia || '').toLowerCase().includes(filtroTexto);
