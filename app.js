@@ -53,9 +53,55 @@ function getPeriodoActivo() {
     return document.getElementById('periodoActivo').value;
 }
 
-function formatearMoneda(num) {
-    return '$ ' + (Number(num) || 0).toLocaleString('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+function parsearNumeroAR(val) {
+    if (typeof val === 'number') return isNaN(val) ? 0 : val;
+    if (!val) return 0;
+    let s = String(val).trim().replace(/\$/g, '').replace(/\s/g, '');
+    // Si tiene punto y coma (ej: 1.234.567,89) -> quitar puntos de miles y cambiar coma por punto
+    if (s.includes(',') && s.includes('.')) {
+        s = s.replace(/\./g, '').replace(',', '.');
+    } else if (s.includes(',')) {
+        // Solo tiene coma (ej: 1234,56)
+        s = s.replace(',', '.');
+    } else {
+        // Solo tiene puntos: si hay más de un punto (1.234.567) o 3 dígitos exactos tras el punto (1.500), son miles
+        const partes = s.split('.');
+        if (partes.length > 2 || (partes.length === 2 && partes[1].length === 3)) {
+            s = s.replace(/\./g, '');
+        }
+    }
+    const num = parseFloat(s);
+    return isNaN(num) ? 0 : num;
 }
+
+function formatearCifra(num, siempre2Decimales = false) {
+    const n = Number(num) || 0;
+    return n.toLocaleString('es-AR', {
+        minimumFractionDigits: siempre2Decimales ? 2 : 0,
+        maximumFractionDigits: 2
+    });
+}
+
+function formatearMoneda(num) {
+    return '$ ' + formatearCifra(num, false);
+}
+
+function formatearMonedaDecimales(num) {
+    return '$ ' + formatearCifra(num, true);
+}
+
+// Helpers para inputs editables de cifras con formato 1.234.567,89
+function alEnfocarCifra(input) {
+    const num = parsearNumeroAR(input.value);
+    input.value = num === 0 ? '' : String(num).replace('.', ',');
+    input.select();
+}
+
+function alSalirCifra(input, siempreDec = false) {
+    const num = parsearNumeroAR(input.value);
+    input.value = num === 0 ? '' : formatearCifra(num, siempreDec);
+}
+
 
 function mostrarToast(msg) {
     const t = document.getElementById('toast');
@@ -189,8 +235,9 @@ function renderizarTodo() {
     actualizarSelectorDetalle();
     if (clienteDetalleId) renderizarDetalleCliente();
     if (typeof renderizarAumentos === 'function') renderizarAumentos();
-
+    if (typeof aplicarFormatoCifrasEnInputs === 'function') aplicarFormatoCifrasEnInputs();
 }
+
 
 function actualizarKPIs(periodo) {
     const pClientes = db.periodos[periodo]?.clientes || {};
@@ -804,10 +851,6 @@ function formatearMesCorto(ym) {
     return `${nombres[parseInt(m, 10) - 1]} ${a}`;
 }
 
-function formatearMonedaDecimales(num) {
-    return '$ ' + (Number(num) || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
-
 function abrirDetalleCliente(id) {
     if (!id) return;
     clienteDetalleId = id;
@@ -830,14 +873,16 @@ function actualizarFacturacionMes(clienteId, ym, valor) {
     const cli = db.clientes.find(c => c.id === clienteId);
     if (!cli) return;
     if (!cli.facturacionMensual) cli.facturacionMensual = {};
-    cli.facturacionMensual[ym] = parseFloat(valor) || 0;
+    const monto = parsearNumeroAR(valor);
+    cli.facturacionMensual[ym] = monto;
+
     if (cli.iva === 'Monotributo' && (cli.modulos || []).includes('iibb_local') && cli.riData?.[ym]?.iibbLocal?.length === 1) {
-    cli.riData[ym].iibbLocal[0].monto = parseFloat(valor) || 0;
+        cli.riData[ym].iibbLocal[0].monto = monto;
     }
+
     guardarDatos();
     renderizarDetalleCliente();
 }
-
 function abrirModalTablaMono() {
     const escala = getEscalaMono();
     const cont = document.getElementById('inputsEscalaMono');
@@ -1016,6 +1061,7 @@ function renderizarDetalleCliente() {
         ${bloque24MesesHTML}
     `;
         autoAjustarAltura(document.getElementById(`notasDetalle_${cli.id}`));
+        if (typeof aplicarFormatoCifrasEnInputs === 'function') aplicarFormatoCifrasEnInputs();
 
 }
 
@@ -1087,7 +1133,7 @@ function cambiarModoDomestica(clienteId, modo) {
 
 function updDom(clienteId, campo, valor) {
     const cli = db.clientes.find(c => c.id === clienteId);
-    getDatosDomestica(cli, getPeriodoLiquidado())[campo] = parseFloat(valor) || 0;
+    getDatosDomestica(cli, getPeriodoLiquidado())[campo] = parsearNumeroAR(valor);
     guardarDatos();
     renderizarDetalleCliente();
 }
@@ -1644,9 +1690,8 @@ function updRI(clienteId, campo, valor) {
     const cli = db.clientes.find(c => c.id === clienteId);
     const periodo = getPeriodoLiquidado();
     const d = getDatosRI(cli, periodo);
-    d[campo] = parseFloat(valor) || 0;
+    d[campo] = parsearNumeroAR(valor);
 
-    // Si hay una sola actividad en IIBB Local y su monto estaba en 0 o sincronizado, actualizar con neto ventas
     const calc = calcularLiquidacionIVA(d);
     if (d.iibbLocal && d.iibbLocal.length === 1) {
         d.iibbLocal[0].monto = calc.totalNetoVentas;
@@ -1853,8 +1898,9 @@ function renderizarSubBloqueIIBB_RI(cli, periodo, d, totalNetoVentas, tieneLocal
 }
 // Acciones IIBB Local RI
 function updIibbLoc(clienteId, idx, campo, val) {
-    const d = getDatosRI(db.clientes.find(c => c.id === clienteId), getPeriodoLiquidado());
-    d.iibbLocal[idx][campo] = campo === 'actividad' ? val : (parseFloat(val) || 0);
+    const cli = db.clientes.find(c => c.id === clienteId);
+    const lista = getListaIibbLocal(cli, getPeriodoLiquidado());
+    lista[idx][campo] = campo === 'actividad' ? val : parsearNumeroAR(val);
     guardarDatos();
     renderizarDetalleCliente();
 }
@@ -1874,7 +1920,7 @@ function delIibbLoc(clienteId, idx) {
 // Acciones Convenio Multilateral RI
 function updCM_RI(clienteId, idx, campo, val) {
     const d = getDatosRI(db.clientes.find(c => c.id === clienteId), getPeriodoLiquidado());
-    d.cmJuris[idx][campo] = campo === 'jurisdiccion' ? val : (parseFloat(val) || 0);
+    d.cmJuris[idx][campo] = campo === 'jurisdiccion' ? val : parsearNumeroAR(val);
     guardarDatos();
     renderizarDetalleCliente();
 }
@@ -1924,10 +1970,9 @@ function updMonoCM_Total(clienteId, valor) {
     const cli = db.clientes.find(c => c.id === clienteId);
     const periodo = getPeriodoLiquidado();
     const d = getDatosMonoCM(cli, periodo);
-    const monto = parseFloat(valor) || 0;
+    const monto = parsearNumeroAR(valor);
 
     d.montoTotal = monto;
-    // Sincronizar directo con los últimos 24 meses de Monotributo
     if (!cli.facturacionMensual) cli.facturacionMensual = {};
     cli.facturacionMensual[periodo] = monto;
 
@@ -1938,7 +1983,7 @@ function updMonoCM_Total(clienteId, valor) {
 function updMonoCM_Fila(clienteId, idx, campo, val) {
     const cli = db.clientes.find(c => c.id === clienteId);
     const d = getDatosMonoCM(cli, getPeriodoLiquidado());
-    d.juris[idx][campo] = campo === 'jurisdiccion' ? val : (parseFloat(val) || 0);
+    d.juris[idx][campo] = campo === 'jurisdiccion' ? val : parsearNumeroAR(val);
     guardarDatos();
     renderizarDetalleCliente();
 }
@@ -2029,7 +2074,7 @@ function updComprasNoComputablesRI(clienteId, anio, valor) {
     const cli = db.clientes.find(c => c.id === clienteId);
     if (!cli) return;
     if (!cli.comprasNoComputables) cli.comprasNoComputables = {};
-    cli.comprasNoComputables[anio] = parseFloat(valor) || 0;
+    cli.comprasNoComputables[anio] = parsearNumeroAR(valor);
     guardarDatos();
     renderizarDetalleCliente();
 }
@@ -2202,10 +2247,10 @@ function updAPR(clienteId, campo, valor) {
     const d = getDatosAPR(cli, getPeriodoLiquidado());
     if (campo === 'tipo') {
         d.tipo = valor;
-    } else if (campo === 'baseImponible' && valor === '') {
-        d.baseImponible = null; // Vuelve a tomar automático
+    } else if (campo === 'baseImponible' && String(valor).trim() === '') {
+        d.baseImponible = null;
     } else {
-        d[campo] = parseFloat(valor) || 0;
+        d[campo] = parsearNumeroAR(valor);
     }
     guardarDatos();
     renderizarDetalleCliente();
@@ -2486,7 +2531,9 @@ function renderizarAumentos() {
     } else if (subAumentoActivo === 'alquiler') {
         renderizarAumentoAlquiler(cont);
     }
+    if (typeof aplicarFormatoCifrasEnInputs === 'function') aplicarFormatoCifrasEnInputs();
 }
+
 
 // ------------------------------------------
 // 1) HONORARIOS CLIENTES (POR % O IMPORTE REDONDEADO)
@@ -2583,7 +2630,7 @@ function simularPctCliente(clienteId, actual, pctStr) {
 }
 
 function simularMontoCliente(clienteId, montoStr) {
-    borradorAumentosClientes[clienteId] = parseFloat(montoStr) || 0;
+    borradorAumentosClientes[clienteId] = parsearNumeroAR(montoStr);
     renderizarAumentos();
 }
 
@@ -2757,7 +2804,7 @@ function renderizarAumentoLucas(cont) {
 }
 
 function updLucasCampo(campo, val) {
-    getDatosLucas()[campo] = parseFloat(val) || 0;
+    getDatosLucas()[campo] = parsearNumeroAR(val);
     guardarDatos();
     renderizarAumentos();
 }
@@ -2778,7 +2825,7 @@ function delLucasInf(i) {
     renderizarAumentos();
 }
 function updLucasPlan(i, campo, val) {
-    getDatosLucas().planes[i][campo] = campo === 'nombre' ? val : (parseFloat(val) || 0);
+    getDatosLucas().planes[i][campo] = campo === 'nombre' ? val : parsearNumeroAR(val);
     guardarDatos();
     renderizarAumentos();
 }
@@ -2927,7 +2974,7 @@ function renderizarAumentoLujan(cont) {
 }
 
 function updLujanCampo(campo, val) {
-    getDatosLujan()[campo] = parseFloat(val) || 0;
+    getDatosLujan()[campo] = parsearNumeroAR(val);
     guardarDatos();
     renderizarAumentos();
 }
@@ -2948,7 +2995,7 @@ function delLujanInf(i) {
     renderizarAumentos();
 }
 function updLujanAct(i, campo, val) {
-    getDatosLujan().actividades[i][campo] = campo === 'nombre' ? val : (parseFloat(val) || 0);
+    getDatosLujan().actividades[i][campo] = campo === 'nombre' ? val : parsearNumeroAR(val);
     guardarDatos();
     renderizarAumentos();
 }
@@ -3062,7 +3109,7 @@ function renderizarAumentoAlquiler(cont) {
 }
 
 function updAlqTramo(tIdx, campo, val) {
-    getDatosAlquiler().tramos[tIdx][campo] = campo === 'titulo' ? val : (parseFloat(val) || 0);
+    getDatosAlquiler().tramos[tIdx][campo] = campo === 'titulo' ? val : parsearNumeroAR(val);
     guardarDatos();
     renderizarAumentos();
 }
@@ -3241,4 +3288,52 @@ function calcularVencimientoTarea(tituloTarea, cli, periodo, esAutomatica = true
         texto: `${fechaCorta} (${nota})`,
         clase
     };
+}
+// ==========================================
+// AUTO-FORMATEADOR DE INPUTS DE CIFRAS (1.234.567,89)
+// ==========================================
+function aplicarFormatoCifrasEnInputs() {
+    // Selecciona todos los inputs numéricos que son cifras (excluye porcentajes, coeficientes, horas y viajes)
+    const inputs = document.querySelectorAll(
+        '.mes-input-card input, .tax-table input[type="number"], .dom-table input[type="number"], #tabla-honorarios input[type="number"], #contenido-aumentos input[type="number"]'
+    );
+
+    inputs.forEach(inp => {
+        const step = inp.getAttribute('step') || '';
+        const placeholder = inp.getAttribute('placeholder') || '';
+        const onchangeStr = inp.getAttribute('onchange') || '';
+
+        // Excluir porcentajes, coeficientes, horas y cantidades enteras
+        const esPorcentajeOCoef =
+            placeholder.includes('%') ||
+            step === '0.1' ||
+            step === '0.5' ||
+            step === '1' ||
+            step === '0.0001' ||
+            onchangeStr.includes('Pct') ||
+            onchangeStr.includes('pct') ||
+            onchangeStr.includes('alicuota') ||
+            onchangeStr.includes('coeficiente') ||
+            onchangeStr.includes('horas') ||
+            onchangeStr.includes('trabajadas') ||
+            onchangeStr.includes('liquidadas') ||
+            onchangeStr.includes('viajesPorDia') ||
+            onchangeStr.includes('simularPct');
+
+        if (esPorcentajeOCoef) return;
+
+        const valActual = parseFloat(inp.value);
+        inp.type = 'text';
+        inp.setAttribute('inputmode', 'decimal');
+        inp.style.textAlign = 'right';
+
+        if (!isNaN(valActual) && valActual !== 0) {
+            inp.value = formatearCifra(valActual, false);
+        } else {
+            inp.value = '';
+        }
+
+        inp.addEventListener('focus', () => alEnfocarCifra(inp));
+        inp.addEventListener('blur', () => alSalirCifra(inp, false));
+    });
 }
